@@ -46,9 +46,9 @@ class Ui(val activity: Activity) {
     fun replace(screen: Screen) { stack[stack.lastIndex] = screen }
     fun reset() { stack.clear(); stack += Screen.Home }
 
-    fun copy(text: String, what: String, secret: Boolean = true) {
-        Clipboard.copy(activity, text, secret)
-        toaster.show(if (secret) "$what disalin, terhapus dalam 30 detik" else "$what disalin")
+    fun copy(text: String, what: String) {
+        Clipboard.copy(activity, text)
+        toaster.show("$what disalin, terhapus dalam 30 detik")
     }
 
     fun share(text: String) {

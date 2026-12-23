@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /**
  * The vault while the app runs. Everything here is called on the main thread; key derivation and
@@ -49,7 +50,20 @@ class Session(directory: File) {
         vault = fresh
     }
 
-    suspend fun unlock(password: String) = open { VaultCrypto.open(it, password) }
+    suspend fun unlock(password: String) {
+        open { VaultCrypto.open(it, password) }
+        modernize(password)
+    }
+
+    /** Rewrites a vault from version 1.0 of the app. Only possible when the password was just typed. */
+    private suspend fun modernize(password: String) {
+        if (vault?.outdated != true) return
+        try {
+            replaceVault { it.upgrade(password) }
+        } catch (e: IOException) {
+            // The old file is intact and still opens. The next time the password is typed tries again.
+        }
+    }
 
     suspend fun unlockWithRecovery(recovery: ByteArray) {
         open { VaultCrypto.openWithRecovery(it, recovery) }
@@ -80,8 +94,10 @@ class Session(directory: File) {
     /** First start on a new phone: the backup becomes the vault. */
     suspend fun adoptBackup(bytes: ByteArray, password: String?, recovery: ByteArray?) = critical {
         check(!storage.exists)
-        val opened = withContext(Dispatchers.Default) { openBackup(bytes, password, recovery) }
-        write(bytes, forgetPrevious = true)
+        val opened = withContext(Dispatchers.Default) {
+            openBackup(bytes, password, recovery).let { if (it.outdated && password != null) it.upgrade(password) else it }
+        }
+        write(opened.encrypt(), forgetPrevious = true)
         exists = true
         vault = opened
         needsNewPassword = password == null
@@ -124,7 +140,9 @@ class Session(directory: File) {
 
     suspend fun passwordIs(password: String): Boolean {
         val current = vault ?: return false
-        return critical { withContext(Dispatchers.Default) { current.passwordIs(password) } }
+        val right = critical { withContext(Dispatchers.Default) { current.passwordIs(password) } }
+        if (right) modernize(password)
+        return right
     }
 
     fun backupBytes(): ByteArray? = vault?.encrypt()

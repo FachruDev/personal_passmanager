@@ -24,12 +24,13 @@ import id.fch.brankas.core.VaultItem
 class BrankasAutofillService : AutofillService() {
 
     override fun onFillRequest(request: FillRequest, cancel: CancellationSignal, callback: FillCallback) {
-        val form = FormReader.read(request.fillContexts.last().structure)
+        app.lockIfOverdue()
+        val form = FormReader.read(this, request.fillContexts.last().structure)
         if (form == null || form.packageName == packageName || !app.session.exists) return callback.onSuccess(null)
 
         val response = FillResponse.Builder()
-        // Nothing is offered by itself on an unencrypted page. The person can still pick on purpose.
-        if (!form.insecureSite) {
+        // Nothing is offered by itself on an unencrypted or unknown page. The person can still pick on purpose.
+        if (!form.insecureSite && !form.unknownSite) {
             val data = app.session.data
             data.active.filter { it.type == ItemType.LOGIN && SiteMatch.matches(it, form.webHost, form.packageName) }
                 .take(4)
@@ -60,6 +61,7 @@ class BrankasAutofillService : AutofillService() {
             .putExtra(AutofillActivity.PACKAGE, form.packageName)
             .putExtra(AutofillActivity.HOST, form.webHost)
             .putExtra(AutofillActivity.INSECURE, form.insecureSite)
+            .putExtra(AutofillActivity.UNKNOWN, form.unknownSite)
         val locked = app.session.vault == null
         val row = AutofillReply.row(
             this,
@@ -74,14 +76,15 @@ class BrankasAutofillService : AutofillService() {
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
-        val form = FormReader.read(request.fillContexts.last().structure)
+        val form = FormReader.read(this, request.fillContexts.last().structure)
         if (form == null || form.passwordText.isEmpty()) return callback.onSuccess()
         // Kept in this process only. An intent would carry the password through the system.
         AutofillActivity.pendingSave = VaultItem(
             name = form.webHost?.let(SiteMatch::host) ?: appLabel(form.packageName),
             username = form.usernameText,
             password = form.passwordText,
-            uris = listOf(form.webHost?.let { "https://$it" } ?: SiteMatch.appUri(form.packageName)),
+            // Tied to the browser app instead, the login would be offered on every site shown there.
+            uris = if (form.unknownSite) emptyList() else listOf(form.webHost?.let { "https://$it" } ?: SiteMatch.appUri(form.packageName)),
         )
         callback.onSuccess(pending(Intent(this, AutofillActivity::class.java)).intentSender)
     }

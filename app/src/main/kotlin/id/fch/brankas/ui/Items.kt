@@ -44,7 +44,7 @@ private fun Value(label: String, value: String, secret: Boolean = false, style: 
     val ui = ui
     var shown by remember(value) { mutableStateOf(!secret) }
     Row(
-        Modifier.fillMaxWidth().press(label = "Salin $label") { ui.copy(value, label, secret) }.heightIn(min = 68.dp).padding(start = 18.dp, end = 4.dp),
+        Modifier.fillMaxWidth().press(label = "Salin $label") { ui.copy(value, label) }.heightIn(min = 68.dp).padding(start = 18.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
@@ -52,7 +52,7 @@ private fun Value(label: String, value: String, secret: Boolean = false, style: 
             T(if (shown) value else "••••••••••", style = if (secret) Type.secret else style)
         }
         if (secret) Glyph(if (shown) R.drawable.ic_eye_slash else R.drawable.ic_eye, if (shown) "Sembunyikan $label" else "Tampilkan $label") { shown = !shown }
-        Glyph(R.drawable.ic_copy, "Salin $label") { ui.copy(value, label, secret) }
+        Glyph(R.drawable.ic_copy, "Salin $label") { ui.copy(value, label) }
     }
 }
 

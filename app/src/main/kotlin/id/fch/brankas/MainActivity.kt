@@ -3,6 +3,7 @@ package id.fch.brankas
 import android.app.Activity
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -35,9 +36,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** No screenshots, screen recording or preview in recent apps, and no other app drawing on top. */
+/** No screenshots, screen recording or preview in recent apps, no other app drawing on top, no other password manager. */
 fun Activity.protectWindow() {
     window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+    window.decorView.hideFromAutofill()
     // Extra protection only: a phone that refuses it must still be able to open the vault.
     if (Build.VERSION.SDK_INT >= 31) runCatching { window.setHideOverlayWindows(true) }
+}
+
+/** Otherwise another autofill service, such as Google's, could offer to save the master password in its cloud. */
+fun View.hideFromAutofill() {
+    importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
 }

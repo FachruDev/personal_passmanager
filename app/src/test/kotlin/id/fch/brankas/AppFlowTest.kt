@@ -1,7 +1,13 @@
 package id.fch.brankas
 
+import android.app.Activity
+import android.app.assist.AssistStructure
 import android.content.ClipboardManager
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
@@ -24,8 +30,12 @@ import id.fch.brankas.core.CardData
 import id.fch.brankas.core.CustomField
 import id.fch.brankas.core.DocumentKind
 import id.fch.brankas.core.ItemType
+import id.fch.brankas.core.RecoveryKey
 import id.fch.brankas.core.VaultCrypto
 import id.fch.brankas.core.VaultItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -35,6 +45,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -156,6 +167,56 @@ class AppFlowTest {
         type("Master password", fresh)
         tap("Buka")
         waitFor("Tanpa akun")
+    }
+
+    @Test fun `a vault from version 1 is upgraded when the password is typed`() {
+        val directory = rule.activity.filesDir
+        fun sample(name: String) = File("../core/src/test/resources/version-1/$name")
+        rule.activityRule.scenario.close()
+        listOf("vault.brankas", "vault.previous").forEach { sample("sample.brankas").copyTo(File(directory, it)) }
+        val fresh = Session(directory)
+        fun run(work: suspend () -> Unit) {
+            var done = false
+            CoroutineScope(Dispatchers.Main).launch { work(); done = true }
+            rule.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); done }
+        }
+        val parts = sample("sample.parts").readLines()
+        run { fresh.unlock("kuda-laut naik sepeda 7") }
+        assertFalse(fresh.vault!!.outdated)
+        assertEquals("Bank", fresh.data.items.single().name)
+        val file = File(directory, "vault.brankas").readBytes()
+        assertEquals(2, file[4].toInt())
+        assertFalse(File(directory, "vault.previous").exists())
+        assertEquals("Bank", VaultCrypto.openWithRecovery(file, RecoveryKey.combine(parts[0], parts[1])).data.items.single().name)
+        run { fresh.lock(); fresh.unlock("kuda-laut naik sepeda 7") }
+        assertEquals("Bank", fresh.data.items.single().name)
+
+        // An old backup restored on a new phone.
+        val phone = File(directory, "baru").apply { mkdir() }
+        val restored = Session(phone)
+        run { restored.adoptBackup(sample("sample.brankas").readBytes(), "kuda-laut naik sepeda 7", null) }
+        assertEquals(2, File(phone, "vault.brankas").readBytes()[4].toInt())
+        val other = File(directory, "lain").apply { mkdir() }
+        val recovered = Session(other)
+        run { recovered.adoptBackup(sample("sample.brankas").readBytes(), null, RecoveryKey.combine(parts[2], parts[1])) }
+        assertTrue(recovered.needsNewPassword)
+        run { recovered.changePassword("password pengganti 123") }
+        assertEquals("Bank", VaultCrypto.open(File(other, "vault.brankas").readBytes(), "password pengganti 123").data.items.single().name)
+    }
+
+    @Test fun `typing stays out of the keyboard's memory and other password managers`() {
+        tap("Buat brankas baru")
+        field("Master password").performClick()
+        rule.waitForIdle()
+        val info = EditorInfo()
+        fun views(view: View): List<View> = listOf(view) + (view as? ViewGroup)?.let { group -> (0 until group.childCount).flatMap { views(group.getChildAt(it)) } }.orEmpty()
+        assertNotNull(views(rule.activity.window.decorView).single(View::onCheckIsTextEditor).onCreateInputConnection(info))
+        assertTrue(info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        val structure = AssistStructure::class.java.getDeclaredConstructor(Activity::class.java, Boolean::class.java, Int::class.java)
+            .apply { isAccessible = true }.newInstance(rule.activity, true, 0)
+        fun inputs(node: AssistStructure.ViewNode): Int =
+            (if (node.autofillType == View.AUTOFILL_TYPE_TEXT) 1 else 0) + (0 until node.childCount).sumOf { inputs(node.getChildAt(it)) }
+        assertEquals(0, (0 until structure.windowNodeCount).sumOf { inputs(structure.getWindowNodeAt(it).rootViewNode) })
     }
 
     @Test fun `accounts stay apart, items can be added, copied, trashed`() {

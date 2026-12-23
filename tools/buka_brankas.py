@@ -16,7 +16,10 @@ import unicodedata
 
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -54,18 +57,31 @@ def combine(first: str, second: str) -> bytes:
     return bytes(multiply(p, wa) ^ multiply(q, wb) for p, q in zip(a[2:], b[2:]))
 
 
+def hkdf(secret: bytes, info: bytes) -> bytes:
+    return HKDF(SHA256(), 32, None, info).derive(secret)
+
+
+def unseal(stretched: bytes, sender: bytes) -> bytes:
+    pair = X25519PrivateKey.from_private_bytes(hkdf(stretched, b"brankas recovery key pair"))
+    shared = pair.exchange(X25519PublicKey.from_public_bytes(sender))
+    return hkdf(shared, b"brankas recovery slot" + sender + pair.public_key().public_bytes_raw())
+
+
 def open_vault(blob: bytes, secret: bytes, recovery: bool) -> dict:
     magic, version, memory, iterations, lanes = struct.unpack(">4sBiii", blob[:17])
-    if magic != b"BRNK" or version != 1:
+    if magic != b"BRNK" or version not in (1, 2):
         raise SystemExit("Ini bukan file cadangan Brankas.")
-    slot = blob[93:169] if recovery else blob[17:93]
-    salt, nonce, wrapped = slot[:16], slot[16:28], slot[28:]
+    header = 169 if version == 1 else 201
+    slot = blob[93:header] if recovery else blob[17:93]
+    salt, nonce, wrapped = slot[:16], slot[-60:-48], slot[-48:]
     wrapping = hash_secret_raw(secret, salt, iterations, memory, lanes, 32, Type.ID)
     try:
+        if recovery and version == 2:
+            wrapping = unseal(wrapping, slot[16:48])
         key = AESGCM(wrapping).decrypt(nonce, wrapped, blob[:17] + bytes([recovery]) + salt)
-    except InvalidTag:
+    except (InvalidTag, ValueError):
         raise SystemExit("Master password atau kunci pemulihan salah.")
-    return json.loads(AESGCM(key).decrypt(blob[169:181], blob[181:], blob[:169]))["data"]
+    return json.loads(AESGCM(key).decrypt(blob[header:header + 12], blob[header + 12:], blob[:header]))["data"]
 
 
 if __name__ == "__main__":

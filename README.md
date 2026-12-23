@@ -21,12 +21,14 @@ Tidak ada jalan masuk lain. Tanpa master password, sidik jari, dan dua bagian ku
 | --- | --- |
 | Isi brankas | AES-256-GCM dengan kunci acak 256 bit |
 | Master password | Argon2id, 64 MiB, 3 putaran, hanya untuk membungkus kunci di atas |
-| Kunci pemulihan | 120 bit acak, dibagi dengan Shamir's secret sharing (2 dari 3) |
+| Kunci pemulihan | 120 bit acak, dibagi dengan Shamir's secret sharing (2 dari 3). Kunci brankas disegel ke pasangan X25519 miliknya |
 | Sidik jari | Kunci di Android Keystore, hangus kalau sidik jari baru didaftarkan |
 | Jaringan | Tidak ada izin `INTERNET`, jadi Android memblokir semua koneksi |
+| Isi otomatis | Alamat situs hanya dipercaya dari browser yang tanda tangannya cocok, dan dicocokkan per bingkai halaman |
 | Layar | Tangkapan layar diblokir, clipboard dikosongkan setelah 30 detik |
+| Keyboard | Diminta tidak mempelajari ketikan, dan password manager lain tidak bisa menyimpan master password |
 
-Format file dijelaskan di [`VaultCrypto.kt`](core/src/main/kotlin/id/fch/brankas/core/VaultCrypto.kt). Backup juga bisa dibuka di komputer tanpa aplikasi ini lewat [`tools/buka_brankas.py`](tools/buka_brankas.py).
+Format file dijelaskan di [`VaultCrypto.kt`](core/src/main/kotlin/id/fch/brankas/core/VaultCrypto.kt). File dari versi 1.0 tetap bisa dibuka dan ditulis ulang ke format baru saat master password diketik. Backup juga bisa dibuka di komputer tanpa aplikasi ini lewat [`tools/buka_brankas.py`](tools/buka_brankas.py).
 
 Batasannya: aplikasi ini belum diaudit pihak luar, dan tidak bisa melindungi HP yang sudah di-root atau terkena malware saat brankas terbuka.
 

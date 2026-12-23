@@ -2,6 +2,7 @@ package id.fch.brankas.autofill
 
 import android.app.assist.AssistStructure
 import android.app.assist.AssistStructure.ViewNode
+import android.content.Context
 import android.text.InputType
 import android.view.View
 import android.view.autofill.AutofillId
@@ -15,34 +16,27 @@ class LoginForm(
     val packageName: String,
     val webHost: String?,
     val insecureSite: Boolean,
+    /** A web page is shown, but not by a browser that can be believed about its address. */
+    val unknownSite: Boolean,
 )
 
 object FormReader {
-    /**
-     * Any app can claim to show any website. Only browsers are believed; for the rest,
-     * the app itself is what a login is matched against.
-     */
-    private val browsers = setOf(
-        "com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.google.android.googlequicksearchbox",
-        "org.mozilla.firefox", "org.mozilla.firefox_beta", "org.mozilla.fenix", "org.mozilla.focus",
-        "com.brave.browser", "com.microsoft.emmx", "com.opera.browser", "com.opera.mini.native", "com.opera.gx",
-        "com.sec.android.app.sbrowser", "com.vivaldi.browser", "com.duckduckgo.mobile.android",
-        "com.mi.globalbrowser", "com.android.browser", "com.kiwibrowser.browser", "org.torproject.torbrowser",
-    )
+    private class Found(val id: AutofillId, val text: String, val site: Site?)
 
-    private class Found(val id: AutofillId, val text: String)
+    /** The website a part of the screen belongs to. */
+    private class Site(val domain: String, val scheme: String?)
 
-    fun read(structure: AssistStructure): LoginForm? {
+    fun read(context: Context, structure: AssistStructure): LoginForm? {
         val packageName = structure.activityComponent.packageName
-        val nodes = mutableListOf<ViewNode>()
-        for (i in 0 until structure.windowNodeCount) collect(structure.getWindowNodeAt(i).rootViewNode, nodes)
+        val nodes = mutableListOf<Pair<ViewNode, Site?>>()
+        for (i in 0 until structure.windowNodeCount) collect(structure.getWindowNodeAt(i).rootViewNode, null, nodes)
 
         var username: Found? = null
         var password: Found? = null
         var lastText: Found? = null
-        for (node in nodes) {
+        for ((node, site) in nodes) {
             val id = node.autofillId ?: continue
-            val field = Found(id, node.autofillValue?.takeIf { it.isText }?.textValue?.toString() ?: node.text?.toString().orEmpty())
+            val field = Found(id, node.autofillValue?.takeIf { it.isText }?.textValue?.toString() ?: node.text?.toString().orEmpty(), site)
             when (kind(node)) {
                 Kind.PASSWORD -> if (password == null) {
                     password = field
@@ -54,21 +48,24 @@ object FormReader {
                 Kind.OTHER -> Unit
             }
         }
-        if (username == null && password == null) return null
+        // A page can hold a frame of another site. What counts is the site that receives the password.
+        val target = password ?: username ?: return null
+        if (username?.site?.domain != target.site?.domain) username = null
 
-        val web = nodes.firstOrNull { !it.webDomain.isNullOrEmpty() }
-        val trusted = packageName in browsers
+        // Any app can claim to show any website. Only real browsers are believed; for the rest,
+        // the app itself is what a login is matched against.
+        val site = target.site?.takeIf { Browsers.isGenuine(context, packageName) }
         return LoginForm(
             username?.id, password?.id, username?.text.orEmpty(), password?.text.orEmpty(),
-            packageName,
-            if (trusted) web?.webDomain else null,
-            trusted && web?.webScheme == "http",
+            packageName, site?.domain, site?.scheme == "http",
+            unknownSite = site == null && (Browsers.isBrowser(packageName) || nodes.any { it.second != null }),
         )
     }
 
-    private fun collect(node: ViewNode, into: MutableList<ViewNode>) {
-        if (node.visibility == View.VISIBLE) into += node
-        for (i in 0 until node.childCount) collect(node.getChildAt(i), into)
+    private fun collect(node: ViewNode, outer: Site?, into: MutableList<Pair<ViewNode, Site?>>) {
+        val site = node.webDomain?.takeIf(String::isNotEmpty)?.let { Site(it, node.webScheme) } ?: outer
+        if (node.visibility == View.VISIBLE) into += node to site
+        for (i in 0 until node.childCount) collect(node.getChildAt(i), site, into)
     }
 
     private enum class Kind { USERNAME, PASSWORD, TEXT, OTHER }
