@@ -50,20 +50,7 @@ class Session(directory: File) {
         vault = fresh
     }
 
-    suspend fun unlock(password: String) {
-        open { VaultCrypto.open(it, password) }
-        modernize(password)
-    }
-
-    /** Rewrites a vault from version 1.0 of the app. Only possible when the password was just typed. */
-    private suspend fun modernize(password: String) {
-        if (vault?.outdated != true) return
-        try {
-            replaceVault { it.upgrade(password) }
-        } catch (e: IOException) {
-            // The old file is intact and still opens. The next time the password is typed tries again.
-        }
-    }
+    suspend fun unlock(password: String) = open(password) { VaultCrypto.open(it, password) }
 
     suspend fun unlockWithRecovery(recovery: ByteArray) {
         open { VaultCrypto.openWithRecovery(it, recovery) }
@@ -80,8 +67,18 @@ class Session(directory: File) {
         if (thenNewPassword) needsNewPassword = true
     }
 
-    private suspend fun open(read: (ByteArray) -> UnlockedVault) = critical {
-        val opened = withContext(Dispatchers.Default) { writing.withLock { storage.open(read) } }
+    private suspend fun open(password: String? = null, read: (ByteArray) -> UnlockedVault) = critical {
+        val found = withContext(Dispatchers.Default) { writing.withLock { storage.open(read) } }
+        // A vault from version 1.0 of the app is rewritten, before anything can be edited in it.
+        val opened = if (password != null && found.outdated) {
+            withContext(Dispatchers.Default) { found.upgrade(password).also { found.wipe() } }.also {
+                try {
+                    write(it.encrypt(), forgetPrevious = true)
+                } catch (e: IOException) {
+                    // The old file is intact and still opens. The next save tries again.
+                }
+            }
+        } else found
         vault = opened
         val now = System.currentTimeMillis()
         if (opened.data.purgeTrash(now) != opened.data) update { purgeTrash(now) }
@@ -141,7 +138,13 @@ class Session(directory: File) {
     suspend fun passwordIs(password: String): Boolean {
         val current = vault ?: return false
         val right = critical { withContext(Dispatchers.Default) { current.passwordIs(password) } }
-        if (right) modernize(password)
+        if (right && vault?.outdated == true) {
+            try {
+                replaceVault { it.upgrade(password) }
+            } catch (e: IOException) {
+                // Not worth a message: the old file still opens, and the next typed password tries again.
+            }
+        }
         return right
     }
 
