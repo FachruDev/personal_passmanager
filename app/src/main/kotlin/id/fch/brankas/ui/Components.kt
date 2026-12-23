@@ -1,5 +1,6 @@
 package id.fch.brankas.ui
 
+import android.view.inputmethod.EditorInfo
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
@@ -57,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
@@ -66,6 +68,8 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -84,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import id.fch.brankas.R
+import id.fch.brankas.hideFromAutofill
 
 /** Settles heavily, like a drawer closing. */
 val Glide = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
@@ -164,6 +169,20 @@ fun RoundButton(
     modifier.size(48.dp).press(label = label, onClick = onClick).clip(CircleShape).background(back), Alignment.Center,
 ) { Icon(icon, label, color = color, size = 22.dp) }
 
+/** Tells the keyboard not to learn from what is typed, so it does not turn up as a suggestion in other apps. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun PrivateTyping(modifier: Modifier, content: @Composable () -> Unit) = Box(modifier) {
+    InterceptPlatformTextInput(
+        { request, next ->
+            next.startInputMethod { info ->
+                request.createInputConnection(info).also { info.imeOptions = info.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING }
+            }
+        },
+        content,
+    )
+}
+
 @Composable
 fun Field(
     label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
@@ -184,26 +203,28 @@ fun Field(
             verticalAlignment = if (lines > 1) Alignment.Top else Alignment.CenterVertically,
         ) {
             val style = if (secret || mono) Type.secret else Type.body
-            BasicTextField(
-                value, onChange,
-                Modifier.weight(1f).padding(vertical = 16.dp).semantics {
-                    contentDescription = label
-                    if (problem != null) error(problem)
-                },
-                textStyle = style.copy(color = palette.ink), singleLine = lines == 1, minLines = lines,
-                cursorBrush = SolidColor(palette.accent), interactionSource = source,
-                visualTransformation = if (secret && !shown) PasswordVisualTransformation() else VisualTransformation.None,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = capitals, autoCorrectEnabled = false,
-                    keyboardType = if (secret) KeyboardType.Password else type,
-                    imeAction = if (lines > 1) ImeAction.Default else if (onDone != null) ImeAction.Done else ime,
-                ),
-                keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
-                decorationBox = { inner ->
-                    if (value.isEmpty() && hint.isNotEmpty()) T(hint, color = palette.muted, maxLines = 1)
-                    inner()
-                },
-            )
+            PrivateTyping(Modifier.weight(1f)) {
+                BasicTextField(
+                    value, onChange,
+                    Modifier.fillMaxWidth().padding(vertical = 16.dp).semantics {
+                        contentDescription = label
+                        if (problem != null) error(problem)
+                    },
+                    textStyle = style.copy(color = palette.ink), singleLine = lines == 1, minLines = lines,
+                    cursorBrush = SolidColor(palette.accent), interactionSource = source,
+                    visualTransformation = if (secret && !shown) PasswordVisualTransformation() else VisualTransformation.None,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = capitals, autoCorrectEnabled = false,
+                        keyboardType = if (secret) KeyboardType.Password else type,
+                        imeAction = if (lines > 1) ImeAction.Default else if (onDone != null) ImeAction.Done else ime,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
+                    decorationBox = { inner ->
+                        if (value.isEmpty() && hint.isNotEmpty()) T(hint, color = palette.muted, maxLines = 1)
+                        inner()
+                    },
+                )
+            }
             if (secret) Glyph(if (shown) R.drawable.ic_eye_slash else R.drawable.ic_eye, if (shown) "Sembunyikan" else "Tampilkan") { shown = !shown }
             trailing?.invoke(this)
         }
@@ -287,6 +308,9 @@ fun Sheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Di
 ) {
     var open by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { open = true }
+    // A dialog is a window of its own and does not inherit this from the activity.
+    val view = LocalView.current
+    remember(view) { view.hideFromAutofill() }
     Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
         AnimatedVisibility(open, enter = fadeIn(tween(300)), exit = fadeOut()) {
             Box(

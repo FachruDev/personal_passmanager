@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /**
  * The vault while the app runs. Everything here is called on the main thread; key derivation and
@@ -49,7 +50,7 @@ class Session(directory: File) {
         vault = fresh
     }
 
-    suspend fun unlock(password: String) = open { VaultCrypto.open(it, password) }
+    suspend fun unlock(password: String) = open(password) { VaultCrypto.open(it, password) }
 
     suspend fun unlockWithRecovery(recovery: ByteArray) {
         open { VaultCrypto.openWithRecovery(it, recovery) }
@@ -66,8 +67,18 @@ class Session(directory: File) {
         if (thenNewPassword) needsNewPassword = true
     }
 
-    private suspend fun open(read: (ByteArray) -> UnlockedVault) = critical {
-        val opened = withContext(Dispatchers.Default) { writing.withLock { storage.open(read) } }
+    private suspend fun open(password: String? = null, read: (ByteArray) -> UnlockedVault) = critical {
+        val found = withContext(Dispatchers.Default) { writing.withLock { storage.open(read) } }
+        // A vault from version 1.0 of the app is rewritten, before anything can be edited in it.
+        val opened = if (password != null && found.outdated) {
+            withContext(Dispatchers.Default) { found.upgrade(password).also { found.wipe() } }.also {
+                try {
+                    write(it.encrypt(), forgetPrevious = true)
+                } catch (e: IOException) {
+                    // The old file is intact and still opens. The next save tries again.
+                }
+            }
+        } else found
         vault = opened
         val now = System.currentTimeMillis()
         if (opened.data.purgeTrash(now) != opened.data) update { purgeTrash(now) }
@@ -80,8 +91,10 @@ class Session(directory: File) {
     /** First start on a new phone: the backup becomes the vault. */
     suspend fun adoptBackup(bytes: ByteArray, password: String?, recovery: ByteArray?) = critical {
         check(!storage.exists)
-        val opened = withContext(Dispatchers.Default) { openBackup(bytes, password, recovery) }
-        write(bytes, forgetPrevious = true)
+        val opened = withContext(Dispatchers.Default) {
+            openBackup(bytes, password, recovery).let { if (it.outdated && password != null) it.upgrade(password) else it }
+        }
+        write(opened.encrypt(), forgetPrevious = true)
         exists = true
         vault = opened
         needsNewPassword = password == null
@@ -124,7 +137,15 @@ class Session(directory: File) {
 
     suspend fun passwordIs(password: String): Boolean {
         val current = vault ?: return false
-        return critical { withContext(Dispatchers.Default) { current.passwordIs(password) } }
+        val right = critical { withContext(Dispatchers.Default) { current.passwordIs(password) } }
+        if (right && vault?.outdated == true) {
+            try {
+                replaceVault { it.upgrade(password) }
+            } catch (e: IOException) {
+                // Not worth a message: the old file still opens, and the next typed password tries again.
+            }
+        }
+        return right
     }
 
     fun backupBytes(): ByteArray? = vault?.encrypt()

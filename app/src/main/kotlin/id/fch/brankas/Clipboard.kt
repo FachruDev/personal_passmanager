@@ -13,24 +13,20 @@ import android.os.Looper
 import android.os.PersistableBundle
 import android.os.SystemClock
 
-/** Copies secrets and removes them from the clipboard after [CLEAR_MS]. */
+/** Copies text and removes it from the clipboard after [CLEAR_MS]. */
 object Clipboard {
     const val CLEAR_MS = 30_000L
     private const val LABEL = "Brankas"
     private val handler = Handler(Looper.getMainLooper())
     private var pending: Runnable? = null
 
-    fun copy(context: Context, text: String, secret: Boolean = true) {
+    fun copy(context: Context, text: String) {
         val app = context.applicationContext
         val clip = ClipData.newPlainText(LABEL, text)
-        if (secret) {
-            // Hides the text in the preview that Android shows after copying.
-            clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-        }
+        // Hides the text in the preview that Android shows after copying.
+        clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
         app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
         pending?.let(handler::removeCallbacks)
-        pending = null
-        if (!secret) return
         pending = Runnable { clear(app) }.also { handler.postDelayed(it, CLEAR_MS) }
         // Backup in case Android freezes the app before the timer above runs.
         val intent = PendingIntent.getBroadcast(

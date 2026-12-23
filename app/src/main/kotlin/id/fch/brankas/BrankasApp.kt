@@ -30,9 +30,12 @@ class BrankasApp : Application() {
         registerActivityLifecycleCallbacks(object : Callbacks() {
             override fun onActivityStarted(activity: Activity) {
                 handler.removeCallbacks(lockNow)
-                // The timer may not have run while the phone slept, so the elapsed time decides.
-                if (visible++ == 0 && hiddenAt > 0 && SystemClock.elapsedRealtime() - hiddenAt >= delay()) session.lock()
+                lockIfOverdue()
+                visible++
                 hiddenAt = 0
+            }
+
+            override fun onActivityResumed(activity: Activity) {
                 awaySince = 0
             }
 
@@ -49,6 +52,11 @@ class BrankasApp : Application() {
             },
             IntentFilter(Intent.ACTION_SCREEN_OFF),
         )
+    }
+
+    /** The timer may not have run while the phone slept or the app was frozen, so the elapsed time decides. */
+    fun lockIfOverdue() {
+        if (visible == 0 && hiddenAt > 0 && SystemClock.elapsedRealtime() - hiddenAt >= delay()) session.lock()
     }
 
     /** Call before opening a file picker or share sheet, so an immediate auto-lock does not interrupt it. */

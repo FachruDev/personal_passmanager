@@ -2,11 +2,14 @@ package id.fch.brankas.core
 
 import java.io.File
 import java.nio.file.Files
+import java.util.Base64
+import javax.crypto.Cipher
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class VaultTest {
@@ -34,7 +37,7 @@ class VaultTest {
             val error = runCatching { VaultCrypto.open(broken, password) }.exceptionOrNull()
             assertTrue(error is WrongPasswordException || error is CorruptVaultException, "byte $i: $error")
         }
-        for (size in listOf(0, 3, 92, 170, file.size - 1)) {
+        for (size in listOf(0, 3, 16, 92, 170, 202, file.size - 1)) {
             assertFailsWith<CorruptVaultException> { VaultCrypto.open(file.copyOf(size), password) }
         }
     }
@@ -42,7 +45,7 @@ class VaultTest {
     @Test fun `every save uses a new nonce`() {
         val vault = VaultCrypto.create(password, code, data, fast)
         val files = List(50) { vault.encrypt() }
-        assertEquals(50, files.map { it.copyOfRange(169, 181).toList() }.toSet().size)
+        assertEquals(50, files.map { it.copyOfRange(201, 213).toList() }.toSet().size)
     }
 
     @Test fun `hardware key path opens the same vault and wipe disables it`() {
@@ -68,6 +71,66 @@ class VaultTest {
         assertFailsWith<WrongPasswordException> { VaultCrypto.openWithRecovery(file, RecoveryKey.generate()) }
         // One kind of secret must not work in the other's place.
         assertFailsWith<WrongPasswordException> { VaultCrypto.openWithRecovery(file, VaultCrypto.bytes("password baru yang panjang")) }
+    }
+
+    /** Made by version 1.0 with its default settings. */
+    private fun oldFile(name: String) = VaultTest::class.java.getResourceAsStream("/version-1/$name")!!.readBytes()
+
+    @Test fun `files from version 1 open and become version 2`() {
+        val file = oldFile("sample.brankas")
+        val parts = oldFile("sample.parts").decodeToString().lines()
+        val recovery = RecoveryKey.combine(parts[2], parts[0])
+        val old = VaultCrypto.open(file, password)
+        assertEquals(data, old.data)
+        assertTrue(old.outdated)
+        assertEquals(data, VaultCrypto.openWithRecovery(file, recovery).data)
+        assertEquals(data, VaultCrypto.openWithKey(file, old.copyKey()).data)
+        // Until the password is typed, saving keeps the old version and stays readable both ways.
+        val saved = old.with(VaultData()).encrypt()
+        assertEquals(1, saved[4])
+        assertEquals(VaultData(), VaultCrypto.open(saved, password).data)
+        assertEquals(VaultData(), VaultCrypto.openWithRecovery(saved, recovery).data)
+
+        assertFailsWith<WrongPasswordException> { old.upgrade("salah") }
+        val new = old.upgrade(password)
+        val upgraded = new.encrypt()
+        assertEquals(2, upgraded[4])
+        assertFalse(VaultCrypto.open(upgraded, password).outdated)
+        assertEquals(data, VaultCrypto.openWithRecovery(upgraded, recovery).data)
+        // The fingerprint holds the vault key, so that must survive the upgrade.
+        assertEquals(data, VaultCrypto.openWithKey(upgraded, old.copyKey()).data)
+        old.wipe()
+        assertEquals(data, VaultCrypto.open(new.encrypt(), password).data)
+
+        val changed = VaultCrypto.openWithRecovery(file, recovery).changePassword("password baru yang panjang").encrypt()
+        assertEquals(2, changed[4])
+        assertEquals(data, VaultCrypto.openWithRecovery(changed, recovery).data)
+    }
+
+    @Test fun `opening an old backup reveals nothing that opens newer files`() {
+        val first = VaultCrypto.create(password, code, data, fast)
+        val next = first.changePassword("password baru yang panjang")
+        val old = first.encrypt()
+        val key = VaultCrypto.unwrap(old.copyOf(201), VaultCrypto.bytes(password))
+        val plain = VaultCrypto.gcm(Cipher.DECRYPT_MODE, key, old.copyOfRange(201, 213), old.copyOf(201), old.copyOfRange(213, old.size))
+        val payload = VaultCrypto.json.decodeFromString(Payload.serializer(), plain.decodeToString())
+        assertNull(payload.recoveryKey)
+        val public = Base64.getDecoder().decode(payload.recoveryPublic)
+        val file = next.encrypt()
+        assertFailsWith<CorruptVaultException> { VaultCrypto.openWithKey(file, key.copyOf()) }
+        assertFailsWith<CorruptVaultException> { VaultCrypto.openWithKey(file, public) }
+        assertFailsWith<WrongPasswordException> { VaultCrypto.openWithRecovery(file, public) }
+    }
+
+    @Test fun `any changed byte of the recovery slot is rejected`() {
+        val file = VaultCrypto.create(password, code, data, fast).encrypt()
+        for (i in 93 until 201) {
+            val broken = file.copyOf().also { it[i] = (it[i].toInt() xor 1).toByte() }
+            val error = runCatching { VaultCrypto.openWithRecovery(broken, code) }.exceptionOrNull()
+            assertTrue(error is WrongPasswordException || error is CorruptVaultException, "byte $i: $error")
+        }
+        val zero = file.copyOf().also { it.fill(0, 109, 141) }
+        assertFailsWith<WrongPasswordException> { VaultCrypto.openWithRecovery(zero, code) }
     }
 
     @Test fun `new recovery key replaces the old one`() {

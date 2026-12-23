@@ -3,3 +3,4 @@
 gradlew text eol=lf
 *.ttf binary
 *.jar binary
+*.brankas binary
