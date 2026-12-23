@@ -30,6 +30,14 @@ object Biometric {
 
     enum class Problem { CANCELLED, INVALIDATED, FAILED }
 
+    private var active: CancellationSignal? = null
+
+    /** Android draws the prompt itself and would leave it on screen after our own screen is gone. */
+    fun cancel() {
+        active?.cancel()
+        active = null
+    }
+
     private fun file(context: Context) = File(context.filesDir, "fingerprint.key")
 
     fun isEnabled(context: Context) = file(context).exists()
@@ -123,12 +131,13 @@ object Biometric {
         activity: Activity, title: String, negative: String, cipher: Cipher, done: (Cipher?, Problem?) -> Unit,
     ) {
         val executor = activity.mainExecutor
+        val cancel = CancellationSignal().also { active = it }
         BiometricPrompt.Builder(activity)
             .setTitle(title)
             .setNegativeButton(negative, executor) { _, _ -> done(null, Problem.CANCELLED) }
             .build()
             .authenticate(
-                BiometricPrompt.CryptoObject(cipher), CancellationSignal(), executor,
+                BiometricPrompt.CryptoObject(cipher), cancel, executor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
                         done(result.cryptoObject.cipher, null)

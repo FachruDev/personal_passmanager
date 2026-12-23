@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -119,6 +120,7 @@ private fun LockScreen() {
     }
 
     LaunchedEffect(Unit) { if (fingerprint) scan(false) }
+    DisposableEffect(Unit) { onDispose { Biometric.cancel() } }
 
     if (parts) {
         BackHandler { parts = false }
