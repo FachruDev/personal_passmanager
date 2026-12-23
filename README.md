@@ -1,0 +1,49 @@
+# Brankas
+
+Password manager pribadi untuk Android 9 ke atas. Bekerja sepenuhnya offline.
+
+- Login dipisah per akun, jadi isi `fch1@gmail.com` tidak bercampur dengan `fch2@gmail.com`.
+- Data pribadi: KTP, KK, NPWP, SIM, paspor, BPJS, akta, rekening, kendaraan, kartu, dan catatan.
+- Password acak, kode verifikasi 2FA, isi otomatis di aplikasi dan browser, pemeriksaan password lemah atau berulang.
+- Impor dari Bitwarden, Chrome, dan Firefox.
+
+## Kalau lupa master password
+
+1. **Sidik jari** di HP yang sama membuka brankas dan langsung meminta master password baru.
+2. **Kunci pemulihan** dibuat saat pertama kali dipakai dan dipecah tiga. Dua bagian mana saja membuka brankas. Satu bagian tidak membocorkan apa pun.
+3. HP hilang: pasang aplikasi di HP baru, pilih *Pulihkan dari backup*, lalu pakai master password atau dua bagian kunci.
+
+Tidak ada jalan masuk lain. Tanpa master password, sidik jari, dan dua bagian kunci, isinya tidak bisa dibuka oleh siapa pun, termasuk pembuat aplikasi.
+
+## Keamanan
+
+| Bagian | Cara kerja |
+| --- | --- |
+| Isi brankas | AES-256-GCM dengan kunci acak 256 bit |
+| Master password | Argon2id, 64 MiB, 3 putaran, hanya untuk membungkus kunci di atas |
+| Kunci pemulihan | 120 bit acak, dibagi dengan Shamir's secret sharing (2 dari 3) |
+| Sidik jari | Kunci di Android Keystore, hangus kalau sidik jari baru didaftarkan |
+| Jaringan | Tidak ada izin `INTERNET`, jadi Android memblokir semua koneksi |
+| Layar | Tangkapan layar diblokir, clipboard dikosongkan setelah 30 detik |
+
+Format file dijelaskan di [`VaultCrypto.kt`](core/src/main/kotlin/id/fch/brankas/core/VaultCrypto.kt). Backup juga bisa dibuka di komputer tanpa aplikasi ini lewat [`tools/buka_brankas.py`](tools/buka_brankas.py).
+
+Batasannya: aplikasi ini belum diaudit pihak luar, dan tidak bisa melindungi HP yang sudah di-root atau terkena malware saat brankas terbuka.
+
+## Membangun
+
+Butuh JDK 17 atau lebih baru dan Android SDK (platform 37.2, build-tools 37.0.0).
+
+```
+./gradlew :core:test :app:testDebugUnitTest
+./gradlew :app:assembleRelease
+```
+
+Untuk APK bertanda tangan, letakkan `brankas.jks` dan `keystore.properties` di folder `signing/`. Folder itu sengaja tidak masuk Git. Tanpa kunci yang sama, versi baru tidak bisa dipasang di atas versi lama.
+
+- `core`: enkripsi, format file, generator, impor. Kotlin murni tanpa Android.
+- `app`: tampilan Jetpack Compose, sidik jari, isi otomatis.
+
+## Lisensi pihak ketiga
+
+Plus Jakarta Sans dan Geist Mono (SIL OFL 1.1), ikon Phosphor (MIT), daftar kata EFF Large Wordlist (CC BY 3.0 US), Bouncy Castle (MIT), zxcvbn4j (MIT).

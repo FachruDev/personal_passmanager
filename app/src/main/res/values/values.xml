@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Brankas</string>
+    <color name="window">#E4E9ED</color>
+    <color name="popup">#FBFCFD</color>
+    <color name="popup_ink">#16202B</color>
+    <color name="popup_muted">#566371</color>
+    <style name="Theme.Brankas" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

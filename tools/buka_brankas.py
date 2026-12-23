@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Membuka file cadangan Brankas di komputer, tanpa aplikasinya.
+
+Pakai:  pip install argon2-cffi cryptography
+        python3 buka_brankas.py cadangan.brankas > isi.json
+        python3 buka_brankas.py --pemulihan cadangan.brankas > isi.json
+
+Hasilnya TIDAK terenkripsi. Hapus setelah dipakai.
+"""
+import getpass
+import hashlib
+import json
+import struct
+import sys
+import unicodedata
+
+from argon2.low_level import Type, hash_secret_raw
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+
+ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def multiply(a: int, b: int) -> int:
+    product = 0
+    for _ in range(8):
+        if b & 1:
+            product ^= a
+        a = (a << 1) ^ (0x11B if a & 0x80 else 0)
+        b >>= 1
+    return product
+
+
+def read_part(text: str) -> tuple[int, bytes]:
+    clean = [c for c in text.upper() if c.isalnum()]
+    if len(clean) != 33 or clean[0] not in "123" or any(c not in ALPHABET for c in clean[1:]):
+        raise SystemExit("Bagian kunci pemulihan salah ketik.")
+    number = 0
+    for char in clean[1:]:
+        number = number << 5 | ALPHABET.index(char)
+    raw, x = number.to_bytes(20, "big"), int(clean[0])
+    if hashlib.sha256(bytes([x]) + raw[:17]).digest()[:3] != raw[17:]:
+        raise SystemExit("Bagian kunci pemulihan salah ketik.")
+    return x, raw[:17]
+
+
+def combine(first: str, second: str) -> bytes:
+    (x1, a), (x2, b) = read_part(first), read_part(second)
+    if x1 == x2 or a[:2] != b[:2]:
+        raise SystemExit("Kedua bagian ini bukan pasangan.")
+    inverse = next(i for i in range(1, 256) if multiply(x1 ^ x2, i) == 1)
+    wa, wb = multiply(x2, inverse), multiply(x1, inverse)
+    return bytes(multiply(p, wa) ^ multiply(q, wb) for p, q in zip(a[2:], b[2:]))
+
+
+def open_vault(blob: bytes, secret: bytes, recovery: bool) -> dict:
+    magic, version, memory, iterations, lanes = struct.unpack(">4sBiii", blob[:17])
+    if magic != b"BRNK" or version != 1:
+        raise SystemExit("Ini bukan file cadangan Brankas.")
+    slot = blob[93:169] if recovery else blob[17:93]
+    salt, nonce, wrapped = slot[:16], slot[16:28], slot[28:]
+    wrapping = hash_secret_raw(secret, salt, iterations, memory, lanes, 32, Type.ID)
+    try:
+        key = AESGCM(wrapping).decrypt(nonce, wrapped, blob[:17] + bytes([recovery]) + salt)
+    except InvalidTag:
+        raise SystemExit("Master password atau kunci pemulihan salah.")
+    return json.loads(AESGCM(key).decrypt(blob[169:181], blob[181:], blob[:169]))["data"]
+
+
+if __name__ == "__main__":
+    arguments = [a for a in sys.argv[1:] if a != "--pemulihan"]
+    by_parts = "--pemulihan" in sys.argv
+    if len(arguments) != 1:
+        raise SystemExit(__doc__)
+    with open(arguments[0], "rb") as source:
+        content = source.read()
+    if by_parts:
+        typed = combine(getpass.getpass("Bagian pertama: "), getpass.getpass("Bagian kedua: "))
+    else:
+        typed = unicodedata.normalize("NFKC", getpass.getpass("Master password: ")).encode()
+    print(json.dumps(open_vault(content, typed, by_parts), ensure_ascii=False, indent=2))

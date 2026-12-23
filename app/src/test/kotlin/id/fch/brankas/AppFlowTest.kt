@@ -1,0 +1,261 @@
+package id.fch.brankas
+
+import android.content.ClipboardManager
+import android.view.WindowManager
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import id.fch.brankas.core.Account
+import id.fch.brankas.core.CardData
+import id.fch.brankas.core.CustomField
+import id.fch.brankas.core.DocumentKind
+import id.fch.brankas.core.ItemType
+import id.fch.brankas.core.VaultCrypto
+import id.fch.brankas.core.VaultItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+class AppFlowTest {
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    private val password = "kopi susu di teras sore"
+    private val session get() = rule.activity.app.session
+
+    private fun shot(name: String) {
+        rule.waitForIdle()
+        captureScreenRoboImage("build/shots/$name.png")
+    }
+
+    private fun tap(text: String) = rule.onNodeWithText(text).performScrollTo().performClick()
+    private fun press(label: String) = rule.onNodeWithContentDescription(label).performClick()
+    private fun field(label: String) = rule.onNode(
+        hasSetTextAction() and SemanticsMatcher("label $label") {
+            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
+        },
+    )
+    private fun type(label: String, text: String) = field(label).run { performScrollTo(); performTextInput(text) }
+    private fun waitFor(text: String) = rule.waitUntil(20_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    /** Walks through the setup and returns the recovery parts as shown on screen. */
+    private fun setUp(shots: Boolean = false): List<String> {
+        if (shots) shot("01-mulai")
+        tap("Buat brankas baru")
+        type("Master password", "password1234")
+        type("Ketik sekali lagi", "password1234")
+        tap("Lanjut")
+        rule.onNodeWithText("Masih mudah ditebak. Tambahkan satu atau dua kata lagi.").assertExists()
+        listOf("Master password", "Ketik sekali lagi").forEach { field(it).performTextClearance(); type(it, password) }
+        if (shots) shot("02-master-password")
+        tap("Lanjut")
+        waitFor("Bagian 1")
+        val parts = rule.onAllNodes(SemanticsMatcher("part") { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.matches(Regex("[123]-[A-Z0-9 \n]{30,}")) } == true })
+            .fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].first().text }
+        assertEquals(3, parts.size)
+        if (shots) shot("03-kunci-pemulihan")
+        rule.onNodeWithText("Buat brankas").assertIsNotEnabled()
+        for (i in 0..2) rule.onAllNodes(isToggleable())[i].performScrollTo().performClick()
+        val asked = (1..3).first { n -> rule.onAllNodesWithText("Ketik 4 karakter terakhir dari bagian $n").fetchSemanticsNodes().isNotEmpty() }
+        type("Ketik 4 karakter terakhir dari bagian $asked", "XXXX")
+        tap("Buat brankas")
+        rule.onNodeWithText("Belum sama dengan bagian $asked di atas.").assertExists()
+        field("Ketik 4 karakter terakhir dari bagian $asked").performTextClearance()
+        type("Ketik 4 karakter terakhir dari bagian $asked", parts[asked - 1].takeLast(4))
+        tap("Buat brankas")
+        rule.waitUntil(20_000) { session.vault != null }
+        waitFor("Aktifkan sidik jari")
+        if (shots) shot("03b-sidik-jari")
+        tap("Nanti saja")
+        waitFor("Mulai dari akun utama Anda")
+        return parts
+    }
+
+    private fun fill() = rule.runOnUiThread {
+        val one = Account(label = "fch1@gmail.com")
+        val two = Account(label = "fch2@gmail.com")
+        val work = Account(label = "kerja@contoh.co.id")
+        session.update { now -> listOf(one, two, work).fold(this) { d, a -> d.saveAccount(a, now) } }
+        fun login(name: String, user: String, pass: String, a: Account?, site: String = "", star: Boolean = false, totp: String = "") = VaultItem(
+            name = name, username = user, password = pass, accountId = a?.id, uris = listOf("https://$site"), favorite = star, totp = totp,
+        )
+        listOf(
+            login("Tokopedia", "fch1@gmail.com", "rT7#kq9!vLx2Pz&w", one, "tokopedia.com", true),
+            login("Netflix", "fch1@gmail.com", "aP4%mm2^Kd8*Ue6s", one, "netflix.com"),
+            login("GitHub", "fch-satu", "Zx9!Qe3@Wr5#Ty7u", one, "github.com", totp = "GEZDGNBVGY3TQOJQ"),
+            login("Netflix", "fch2@gmail.com", "netflix123", two, "netflix.com"),
+            login("Steam", "ryu", "netflix123", two, "steampowered.com"),
+            login("Slack", "kerja@contoh.co.id", "Hn6&Jm4*Bv2(Cx1)", work, "slack.com"),
+            login("Wifi rumah", "", "Gt5^Fr4%De3\$Sw2#", null),
+            VaultItem(type = ItemType.DOCUMENT, name = "Milik saya", document = DocumentKind.KTP, fields = listOf(CustomField("NIK", "3201010101900001"), CustomField("Nama", "Contoh Nama"), CustomField("Alamat", "Jl. Contoh 1"))),
+            VaultItem(type = ItemType.DOCUMENT, name = "Keluarga", document = DocumentKind.KK, fields = listOf(CustomField("Nomor KK", "3201010101100002"))),
+            VaultItem(type = ItemType.DOCUMENT, name = "Milik saya", document = DocumentKind.NPWP, fields = listOf(CustomField("NPWP", "091234567890123"))),
+            VaultItem(type = ItemType.CARD, name = "Debit harian", card = CardData("CONTOH NAMA", "4111111111111111", "04/29", "123", "123456")),
+            VaultItem(type = ItemType.NOTE, name = "Kode loker", notes = "Loker 12, kode 4471"),
+        ).forEach { item -> session.update { upsert(item, it) } }
+    }
+
+    @Test fun `set up, forget the password, recover with two parts`() {
+        assertTrue(rule.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        val parts = setUp()
+        rule.runOnUiThread { session.update { upsert(VaultItem(id = "x", name = "Tetap ada", password = "p"), it) } }
+        waitFor("Tanpa akun")
+        press("Kunci sekarang")
+        waitFor("Brankas terkunci")
+        assertNull(session.vault)
+        type("Master password", "salah total")
+        tap("Buka")
+        waitFor("Tidak cocok. Periksa lagi yang diketik.")
+        shot("05-terkunci")
+        tap("Lupa password")
+        waitFor("Lupa master password")
+        shot("06-lupa-password")
+        rule.onNodeWithText("Pakai kunci pemulihan").performClick()
+        type("Bagian pertama", parts[2])
+        type("Bagian kedua", parts[2])
+        tap("Buka")
+        rule.waitForIdle()
+        rule.onNodeWithText("Kedua bagian ini bukan pasangan", substring = true).assertExists()
+        field("Bagian kedua").performTextClearance()
+        type("Bagian kedua", parts[0])
+        tap("Buka")
+        waitFor("Buat master password baru")
+        val fresh = "master password baru saya 88"
+        type("Master password", fresh)
+        type("Ketik sekali lagi", fresh)
+        tap("Simpan password baru")
+        waitFor("Tanpa akun")
+        val file = File(rule.activity.filesDir, "vault.brankas").readBytes()
+        assertEquals("Tetap ada", VaultCrypto.open(file, fresh).data.items.single().name)
+        assertNotNull(runCatching { VaultCrypto.open(file, password) }.exceptionOrNull())
+        // Reopen with the new password through the screen.
+        press("Kunci sekarang")
+        waitFor("Brankas terkunci")
+        type("Master password", fresh)
+        tap("Buka")
+        waitFor("Tanpa akun")
+    }
+
+    @Test fun `accounts stay apart, items can be added, copied, trashed`() {
+        setUp(shots = true)
+        shot("04-kosong")
+        fill()
+        waitFor("fch2@gmail.com")
+        shot("10-akun")
+        rule.onNodeWithText("fch1@gmail.com").performClick()
+        waitFor("GitHub")
+        rule.onNodeWithText("Steam").assertDoesNotExist()
+        rule.onNodeWithText("Slack").assertDoesNotExist()
+        shot("11-isi-akun")
+        rule.onNodeWithText("GitHub").performClick()
+        waitFor("fch-satu")
+        rule.onNodeWithText("Zx9!Qe3@Wr5#Ty7u").assertDoesNotExist()
+        shot("12-detail")
+        press("Tampilkan Password")
+        rule.onNodeWithText("Zx9!Qe3@Wr5#Ty7u").assertExists()
+        rule.onAllNodesWithText("Password").onFirst().performClick()
+        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        assertEquals("Zx9!Qe3@Wr5#Ty7u", clipboard.primaryClip!!.getItemAt(0).text.toString())
+        Clipboard.clear(rule.activity)
+        assertFalse(clipboard.hasPrimaryClip())
+        press("Hapus")
+        rule.onNodeWithText("Hapus GitHub?").assertExists()
+        rule.onAllNodesWithText("Hapus").onLast().performClick()
+        rule.waitUntil { session.data.trashed.size == 1 }
+        waitFor("Netflix")
+        press("Tambah login")
+        waitFor("Tambah login")
+        type("Nama", "Shopee")
+        type("Username atau email", "fch1@gmail.com")
+        press("Buat password acak")
+        waitFor("Pakai password ini")
+        shot("13-password-acak")
+        rule.onNodeWithText("Pakai password ini").performScrollTo().performClick()
+        type("Situs, satu per baris", "https://shopee.co.id\nshopee.com")
+        shot("14-tambah-login")
+        tap("Simpan")
+        rule.waitUntil { session.data.active.any { it.name == "Shopee" } }
+        val saved = session.data.active.single { it.name == "Shopee" }
+        assertEquals(20, saved.password.length)
+        assertEquals(listOf("https://shopee.co.id", "shopee.com"), saved.uris)
+        assertEquals("fch1@gmail.com", session.data.accounts.single { it.id == saved.accountId }.label)
+    }
+
+    @Test fun `personal data, generator and settings`() {
+        setUp()
+        fill()
+        waitFor("fch2@gmail.com")
+        press("Data")
+        waitFor("KTP")
+        shot("20-data-pribadi")
+        rule.onNodeWithText("KTP").performClick()
+        waitFor("3201010101900001")
+        shot("21-ktp")
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        press("Tambah")
+        waitFor("Paspor")
+        shot("22-tambah")
+        rule.onNodeWithText("Paspor").performScrollTo().performClick()
+        waitFor("Tambah paspor")
+        type("Nomor paspor", "X1234567")
+        shot("23-tambah-paspor")
+        tap("Simpan")
+        rule.waitUntil { session.data.active.any { it.document == DocumentKind.PASPOR } }
+        waitFor("X1234567")
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        press("Acak")
+        shot("24-generator")
+        press("Atur")
+        waitFor("Isi otomatis")
+        shot("25-atur")
+        tap("Periksa password")
+        waitFor("Dipakai berulang")
+        shot("26-periksa")
+    }
+
+    @Test @Config(qualifiers = "w400dp-h860dp-night-xhdpi")
+    fun `dark theme`() {
+        setUp()
+        fill()
+        waitFor("fch2@gmail.com")
+        shot("30-gelap-akun")
+        press("Data")
+        waitFor("KTP")
+        shot("31-gelap-data")
+        press("Atur")
+        waitFor("Isi otomatis")
+        shot("32-gelap-atur")
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi", fontScale = 1.5f)
+    fun `small phone with large text`() {
+        setUp()
+        fill()
+        waitFor("fch2@gmail.com")
+        shot("40-kecil-akun")
+        press("Acak")
+        shot("41-kecil-generator")
+    }
+}
