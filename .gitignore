@@ -4,3 +4,4 @@ build/
 signing/
 local.properties
 *.apk
+__pycache__/
