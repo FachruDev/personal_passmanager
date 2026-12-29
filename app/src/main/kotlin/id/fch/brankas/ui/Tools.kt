@@ -227,6 +227,8 @@ fun SettingsTab() {
         }
         Group("Lainnya") {
             ActionRow(R.drawable.ic_trash, "Sampah", end = "${ui.session.data.trashed.size}") { ui.open(Screen.Trash) }
+            Line()
+            ActionRow(R.drawable.ic_file_text, "Kebijakan privasi", "Tidak ada data yang dikumpulkan") { ui.open(Screen.Privacy) }
         }
     }
     if (choosingDelay) Sheet({ choosingDelay = false }) {

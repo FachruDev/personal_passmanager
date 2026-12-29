@@ -38,6 +38,7 @@ sealed interface Screen {
     data object NewRecovery : Screen
     data object MergeBackup : Screen
     data object Device : Screen
+    data object Privacy : Screen
     /** Backup codes of one login, or of a login that is still to be chosen. */
     data class Codes(val id: String?) : Screen
     data class ViewFile(val itemId: String, val fileId: String) : Screen

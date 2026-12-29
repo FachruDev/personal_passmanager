@@ -12,6 +12,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
@@ -310,6 +313,14 @@ class AppFlowTest {
         tap("Periksa password")
         waitFor("Dipakai berulang")
         shot("26-periksa")
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("Isi otomatis")
+        rule.onNodeWithText("Kebijakan privasi").performScrollTo()
+        repeat(2) { rule.onRoot().performTouchInput { swipeUp() } } // clear of the tab bar
+        shot("26b-atur-bawah")
+        rule.onNodeWithText("Kebijakan privasi").performClick()
+        waitFor("Data yang dikumpulkan")
+        shot("27-privasi")
     }
 
     /** Answers the file picker that is open now, as if the person chose a file with this content. */
