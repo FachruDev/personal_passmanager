@@ -44,7 +44,9 @@ class FeatureTest {
     @Test fun `strength and health`() {
         assertFalse(Strength.goodMaster("password1234"))
         assertFalse(Strength.goodMaster("aaaaaaaaaaaaaaaa"))
-        assertTrue(Strength.goodMaster(Generator.passphrase(5)))
+        repeat(200) { Generator.passphrase(4, " ").let { assertTrue(Strength.goodMaster(it), it) } }
+        // Passed the old rule. One graphics card gets through these in days or less.
+        listOf("sayangkamu2024", "jakartaindonesia1945", "nasigorengayam", "Bandung12345!").forEach { assertFalse(Strength.goodMaster(it), it) }
         val strong = Generator.password(PasswordOptions())
         val health = VaultData(
             listOf(
@@ -75,17 +77,22 @@ class FeatureTest {
            "login":{"username":"u","password":"p","totp":"GEZDGNBVGY3TQOJQ","uris":[{"match":null,"uri":"https://github.com"}]}},
           {"type":2,"name":"Catatan","notes":"isi","secureNote":{"type":0}},
           {"type":3,"name":"Kartu","card":{"cardholderName":"F","number":"4111","expMonth":"4","expYear":"2029","code":"123","brand":"Visa"}},
-          {"type":4,"name":"KTP","identity":{"firstName":"F","ssn":null}}]}"""
+          {"type":4,"name":"KTP","identity":{"firstName":"F","ssn":null}},
+          {"type":5,"name":"Server","sshKey":{"privateKey":"P","publicKey":"U","keyFingerprint":"S"}}]}"""
         val imported = Transfer.import(json, 5)
         val items = imported.map { it.item }
-        assertEquals(listOf(ItemType.LOGIN, ItemType.NOTE, ItemType.CARD, ItemType.NOTE), items.map { it.type })
+        assertEquals(listOf(ItemType.LOGIN, ItemType.NOTE, ItemType.CARD, ItemType.NOTE, ItemType.KEY), items.map { it.type })
         assertEquals("Kerja", imported[0].folder)
         assertTrue(items[0].fields.single().hidden)
         assertEquals("04/29", assertNotNull(items[2].card).expiry)
         assertEquals("firstName", items[3].fields.single().name)
-        val again = Transfer.import(Transfer.toBitwardenJson(VaultData(items)), 5)
-        assertEquals(items.map { it.copy(id = "") }, again.map { it.item.copy(id = "") })
-        assertEquals(4, VaultData(items).addImported(again, null, 5).items.size)
+        assertEquals(KeyKind.SSH, items[4].key)
+        assertEquals(CustomField("Kunci privat", "P", true), items[4].fields[0])
+        // Bitwarden's own SSH type needs a valid key, so these leave as a note with fields.
+        val simple = items.dropLast(1)
+        val again = Transfer.import(Transfer.toBitwardenJson(VaultData(simple)), 5)
+        assertEquals(simple.map { it.copy(id = "") }, again.map { it.item.copy(id = "") })
+        assertEquals(4, VaultData(simple).addImported(again, null, 5).items.size)
     }
 
     @Test fun `accounts keep logins apart`() {
@@ -127,5 +134,52 @@ class FeatureTest {
         assertEquals(ImportException.Reason.UNKNOWN_FORMAT, reason("halo dunia"))
         assertEquals(ImportException.Reason.UNKNOWN_FORMAT, reason("{rusak"))
         assertEquals(ImportException.Reason.EMPTY, reason("name,url,username,password\n"))
+    }
+
+    @Test fun `finds backup codes in downloaded files`() {
+        val github = List(16) { "a%04d-b%04d".format(it, it) }
+        assertEquals(github, BackupCodes.find(github.joinToString("\n", postfix = "\n")))
+        val google = """
+            SAVE YOUR BACKUP CODES
+            Keep these backup codes somewhere safe but accessible.
+
+            1. 1234 5678     6. 6234 5678
+            2. 2234 5678     7. 7234 5678
+            3. 3234 5678     8. 8234 5678
+            4. 4234 5678     9. 9234 5678
+            5. 5234 5678    10. 0234 5678
+
+            (fch1@gmail.com)
+
+            * You can only use each backup code once.
+            * Need more? Visit https://g.co/2sv
+            * These codes were generated on: Dec 29, 2026.
+        """.trimIndent()
+        assertEquals(10, BackupCodes.find(google).size)
+        assertTrue("0234 5678" in BackupCodes.find(google) && "6234 5678" in BackupCodes.find(google))
+        // A code can happen to have no digit at all.
+        val discord = "These are your Discord backup codes for account ryu@contoh.id. Keep them safe!\n\n* a1b2-c3d4\n* 9xyz-kk21\n* abcd-efgh\n"
+        assertEquals(listOf("a1b2-c3d4", "9xyz-kk21", "abcd-efgh"), BackupCodes.find(discord))
+        assertEquals(listOf("12345678", "23456789"), BackupCodes.find("12345678 23456789"))
+        assertEquals(listOf("a1b20-c3d40", "zz99-yy88"), BackupCodes.find("a1b20-c3d40\nzz99-yy88\n"))
+        assertEquals(listOf("ABCDE-FGHJK-LMNPQ-RSTUV-WXYZ2"), BackupCodes.find("Your new code is\r\nABCDE-FGHJK-LMNPQ-RSTUV-WXYZ2\r\n"))
+        listOf("", "halo dunia", "Simpan file ini baik-baik ya", "dibuat 2026-12-29 pukul 10").forEach { assertEquals(emptyList(), BackupCodes.find(it), it) }
+    }
+
+    @Test fun `used codes stay used when the list is edited`() {
+        val item = VaultItem(backupCodes = listOf(BackupCode("a1", 7), BackupCode("b2")))
+        assertEquals(listOf(BackupCode("a1", 7), BackupCode("c3")), item.withCodes(BackupCodes.lines(" a1 \n\nc3\nc3")).backupCodes)
+        val exported = Transfer.import(Transfer.toBitwardenJson(VaultData(listOf(item))), 1).single().item.fields
+        assertEquals(listOf("Kode cadangan, terpakai" to "a1", "Kode cadangan" to "b2"), exported.map { it.name to it.value })
+        assertTrue(exported.all { it.hidden })
+    }
+
+    @Test fun `stored files keep their bytes`() {
+        for (size in 0..5) {
+            val bytes = ByteArray(size) { (200 + it).toByte() }
+            val file = StoredFile.of("x", bytes)
+            assertEquals(size, file.size)
+            assertTrue(bytes.contentEquals(file.bytes()))
+        }
     }
 }

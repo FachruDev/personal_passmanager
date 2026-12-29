@@ -1,10 +1,11 @@
 package id.fch.brankas.core
 
 import kotlinx.serialization.Serializable
+import java.util.Base64
 import java.util.UUID
 
 @Serializable
-enum class ItemType { LOGIN, DOCUMENT, CARD, NOTE }
+enum class ItemType { LOGIN, DOCUMENT, CARD, NOTE, KEY }
 
 /** The owner of a set of logins, such as fch1@gmail.com. Logins of different accounts are never mixed. */
 @Serializable
@@ -29,6 +30,17 @@ enum class DocumentKind(val fields: List<String>) {
     LAINNYA(listOf("Nomor", "Nama")),
 }
 
+/** Secrets that are not a login, and the fields each one starts with. True marks a field that is kept hidden. */
+@Serializable
+enum class KeyKind(val fields: List<Pair<String, Boolean>>) {
+    RECOVERY(listOf("Kunci pemulihan" to true, "Untuk akun atau perangkat" to false)),
+    PHRASE(listOf("Frasa pemulihan" to true, "Passphrase tambahan" to true, "Dompet" to false, "Alamat dompet" to false)),
+    WIFI(listOf("Nama jaringan" to false, "Password WiFi" to true)),
+    API(listOf("Kunci API" to true, "Layanan" to false, "Berlaku hingga" to false)),
+    SSH(listOf("Kunci privat" to true, "Passphrase" to true, "Kunci publik" to false, "Server" to false)),
+    LICENSE(listOf("Kunci lisensi" to true, "Email terdaftar" to false, "Versi" to false)),
+}
+
 @Serializable
 data class CustomField(val name: String, val value: String, val hidden: Boolean = false)
 
@@ -40,6 +52,30 @@ data class CardData(
     val cvv: String = "",
     val pin: String = "",
 )
+
+/** One single-use code that a service handed out for signing in without the second factor. */
+@Serializable
+data class BackupCode(val code: String, val usedAt: Long? = null)
+
+/** A small file kept inside the vault, such as the backup codes as downloaded or a scan. */
+@Serializable
+data class StoredFile(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val base64: String,
+) {
+    val size: Int get() = base64.length / 4 * 3 - base64.takeLast(2).count { it == '=' }
+
+    fun bytes(): ByteArray = Base64.getDecoder().decode(base64)
+
+    companion object {
+        /** Every save encrypts the whole vault again, so what is in it has to stay small. */
+        const val MAX_BYTES = 2 * 1024 * 1024
+        const val MAX_TOTAL = 10L * 1024 * 1024
+
+        fun of(name: String, bytes: ByteArray) = StoredFile(name = name, base64 = Base64.getEncoder().encodeToString(bytes))
+    }
+}
 
 @Serializable
 data class OldPassword(val password: String, val replacedAt: Long)
@@ -58,6 +94,9 @@ data class VaultItem(
     val fields: List<CustomField> = emptyList(),
     val accountId: String? = null,
     val document: DocumentKind? = null,
+    val key: KeyKind? = null,
+    val backupCodes: List<BackupCode> = emptyList(),
+    val files: List<StoredFile> = emptyList(),
     val favorite: Boolean = false,
     val history: List<OldPassword> = emptyList(),
     val createdAt: Long = 0,
@@ -73,6 +112,9 @@ data class VaultData(
 
     val active: List<VaultItem> get() = items.filter { it.deletedAt == null }
     val trashed: List<VaultItem> get() = items.filter { it.deletedAt != null }
+
+    /** Everything that files take up, the trash included. */
+    val filesSize: Long get() = items.sumOf { item -> item.files.sumOf { it.size.toLong() } }
 
     /** Adds or replaces an item. A replaced password is kept in the item's history. */
     fun upsert(item: VaultItem, now: Long): VaultData {
@@ -158,7 +200,7 @@ data class VaultData(
     }
 
     private fun VaultItem.fingerprint() =
-        listOf(type, name, username, password, uris, notes, card, totp)
+        listOf(type, name, username, password, uris, notes, card, totp) + if (type == ItemType.KEY) fields else emptyList()
 
     private fun change(id: String, block: (VaultItem) -> VaultItem) =
         copy(items = items.map { if (it.id == id) block(it) else it })

@@ -4,12 +4,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import id.fch.brankas.core.CorruptVaultException
+import id.fch.brankas.core.Strength
 import id.fch.brankas.core.UnlockedVault
 import id.fch.brankas.core.VaultCrypto
 import id.fch.brankas.core.VaultData
 import id.fch.brankas.core.VaultStorage
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -29,6 +32,7 @@ class Session(directory: File) {
     private var busy = 0
     private var lockWhenDone = false
     private var replacing = false
+    private var saving: Job? = null
 
     var vault by mutableStateOf<UnlockedVault?>(null)
         private set
@@ -37,6 +41,10 @@ class Session(directory: File) {
 
     /** Set after a recovery: the person does not know the master password, so they must pick a new one. */
     var needsNewPassword by mutableStateOf(false)
+        private set
+
+    /** True when the typed master password would fall quickly to someone who has a copy of the file. */
+    var weakPassword by mutableStateOf(false)
         private set
     var saveFailed by mutableStateOf(false)
         private set
@@ -80,6 +88,7 @@ class Session(directory: File) {
             }
         } else found
         vault = opened
+        if (password != null) judge(password)
         val now = System.currentTimeMillis()
         if (opened.data.purgeTrash(now) != opened.data) update { purgeTrash(now) }
     }
@@ -98,6 +107,11 @@ class Session(directory: File) {
         exists = true
         vault = opened
         needsNewPassword = password == null
+        if (password != null) judge(password)
+    }
+
+    private suspend fun judge(password: String) {
+        weakPassword = withContext(Dispatchers.Default) { !Strength.goodMaster(password) }
     }
 
     private fun openBackup(bytes: ByteArray, password: String?, recovery: ByteArray?): UnlockedVault =
@@ -111,12 +125,27 @@ class Session(directory: File) {
         val current = vault ?: return
         val next = current.with(current.data.change(System.currentTimeMillis()))
         vault = next
-        // Encrypted here, while the key is certainly present. Only the file write happens later.
-        val bytes = next.encrypt()
-        scope.launch { runCatching { write(bytes) }.onFailure { saveFailed = true }.onSuccess { saveFailed = false } }
+        // Encrypting files takes a moment. A copy of the key means locking never has to wait for it.
+        val snapshot = next.detached()
+        // Undispatched, so saves queue in the order they were made and before any later key change.
+        saving = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            saveFailed = runCatching {
+                writing.withLock { withContext(Dispatchers.IO) { storage.write(snapshot.encrypt()) } }
+            }.isFailure
+            snapshot.wipe()
+        }
     }
 
-    suspend fun changePassword(password: String) = replaceVault { it.changePassword(password) }
+    /** Waits for the last change to reach the disk. False means it did not. */
+    suspend fun saved(): Boolean {
+        saving?.join()
+        return !saveFailed
+    }
+
+    suspend fun changePassword(password: String) {
+        replaceVault { it.changePassword(password) }
+        weakPassword = false
+    }
 
     suspend fun changeRecovery(password: String, recovery: ByteArray) =
         replaceVault { it.changeRecovery(password, recovery) }
@@ -138,6 +167,7 @@ class Session(directory: File) {
     suspend fun passwordIs(password: String): Boolean {
         val current = vault ?: return false
         val right = critical { withContext(Dispatchers.Default) { current.passwordIs(password) } }
+        if (right) judge(password)
         if (right && vault?.outdated == true) {
             try {
                 replaceVault { it.upgrade(password) }
@@ -148,7 +178,7 @@ class Session(directory: File) {
         return right
     }
 
-    fun backupBytes(): ByteArray? = vault?.encrypt()
+    suspend fun backupBytes(): ByteArray? = critical { vault?.let { withContext(Dispatchers.Default) { it.encrypt() } } }
 
     fun lock() {
         if (busy > 0) {

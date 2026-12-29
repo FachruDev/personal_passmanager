@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import id.fch.brankas.Biometric
+import id.fch.brankas.DeviceCheck
 import id.fch.brankas.R
 import id.fch.brankas.core.Generator
 import id.fch.brankas.core.HealthReport
@@ -155,8 +156,8 @@ fun rememberBackup(onSaved: () -> Unit = {}): () -> Unit {
     val ui = ui
     val scope = rememberCoroutineScope()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
-        val bytes = ui.session.backupBytes()
-        if (uri != null && bytes != null) scope.launch {
+        if (uri != null) scope.launch {
+            val bytes = ui.session.backupBytes() ?: return@launch
             val ok = withContext(Dispatchers.IO) { ui.write(uri, bytes) }
             if (ok) { ui.prefs.backupAt = System.currentTimeMillis(); onSaved() }
             ui.toaster.show(if (ok) "Backup tersimpan dan sudah diperiksa" else "Backup gagal ditulis. Coba tempat lain.")
@@ -177,6 +178,8 @@ fun SettingsTab() {
     val autofill = context.getSystemService(AutofillManager::class.java)
     var autofillOn by remember { mutableStateOf(autofill?.hasEnabledAutofillServices() == true) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { autofillOn = autofill?.hasEnabledAutofillServices() == true }
+    var risks by remember { mutableIntStateOf(DeviceCheck.run(context).size) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { risks = DeviceCheck.run(context).size }
     val backup = rememberBackup { backupAt = ui.prefs.backupAt }
     val delays = listOf(0L to "Langsung", 60_000L to "1 menit", 300_000L to "5 menit", 900_000L to "15 menit")
 
@@ -198,6 +201,8 @@ fun SettingsTab() {
             }
             Line()
             ActionRow(R.drawable.ic_shield_check, "Periksa password", "Cari yang lemah atau dipakai berulang") { ui.open(Screen.Health) }
+            Line()
+            ActionRow(R.drawable.ic_device_mobile, "Periksa keamanan HP", "Cari tanda HP ini bisa diintip", end = if (risks == 0) null else "$risks temuan") { ui.open(Screen.Device) }
         }
         Group("Masuk") {
             SwitchRow(
@@ -249,6 +254,7 @@ private fun ExportSheet(onClose: () -> Unit) {
     Sheet(onClose) {
         T("Ekspor tanpa enkripsi", style = Type.title)
         T("Siapa pun yang membuka file ini bisa membaca semua password Anda. Untuk cadangan sehari-hari, pakai Buat backup.", color = palette.muted)
+        if (ui.session.data.filesSize > 0) T("File lampiran tidak ikut, karena format Bitwarden tidak memuatnya. Simpan salinannya satu per satu dari halaman masing-masing.", color = palette.muted)
         Field("Master password", password, { password = it; problem = null }, secret = true, problem = problem)
         PrimaryButton("Ekspor", icon = R.drawable.ic_upload_simple, enabled = password.isNotEmpty(), busy = busy, color = palette.danger) {
             busy = true

@@ -30,6 +30,9 @@
         <package android:name="com.android.browser" />
         <package android:name="com.kiwibrowser.browser" />
         <package android:name="org.torproject.torbrowser" />
+        <!-- The safety check names the apps that can read the screen or the keyboard. -->
+        <intent><action android:name="android.accessibilityservice.AccessibilityService" /></intent>
+        <intent><action android:name="android.view.InputMethod" /></intent>
     </queries>
 
     <!-- The empty task affinity keeps other apps from placing a look-alike screen in this app's task. -->

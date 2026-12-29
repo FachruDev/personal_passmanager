@@ -28,6 +28,7 @@ import id.fch.brankas.R
 import id.fch.brankas.core.CardData
 import id.fch.brankas.core.CustomField
 import id.fch.brankas.core.ItemType
+import id.fch.brankas.core.KeyKind
 import id.fch.brankas.core.Totp
 import id.fch.brankas.core.VaultItem
 import kotlinx.coroutines.delay
@@ -35,12 +36,15 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Fields whose contents rarely fit on one line. */
+private val LONG = setOf("Alamat", "Anggota keluarga", "Kunci privat", "Kunci publik", "Frasa pemulihan", "Kunci pemulihan")
+
 private val indonesia = Locale.forLanguageTag("id-ID")
 fun date(ms: Long): String = DateFormat.getDateInstance(DateFormat.LONG, indonesia).format(Date(ms))
 
 /** One value of an item. Tapping it copies. */
 @Composable
-private fun Value(label: String, value: String, secret: Boolean = false, style: TextStyle = Type.body) {
+internal fun Value(label: String, value: String, secret: Boolean = false, style: TextStyle = Type.body) {
     val ui = ui
     var shown by remember(value) { mutableStateOf(!secret) }
     Row(
@@ -119,7 +123,11 @@ fun DetailScreen(id: String) {
             rows.forEachIndexed { i, row -> if (i > 0) Line(); row() }
             if (rows.isEmpty()) T("Belum diisi. Ketuk ikon pensil untuk melengkapi.", Modifier.padding(18.dp), color = palette.muted)
         }
+        if (item.backupCodes.isNotEmpty()) CodesTray(item)
+        if (item.files.isNotEmpty()) FilesTray(item)
         Column(Modifier.padding(6.dp, 18.dp), Arrangement.spacedBy(12.dp)) {
+            if (item.type == ItemType.LOGIN) QuietButton(if (item.backupCodes.isEmpty()) "Simpan kode cadangan" else "Ubah kode cadangan", icon = R.drawable.ic_list_checks) { ui.open(Screen.Codes(item.id)) }
+            AttachButton(item)
             T("Terakhir diubah ${date(item.updatedAt)}", style = Type.small, color = palette.muted)
             if (item.history.isNotEmpty()) QuietButton(if (history) "Sembunyikan password lama" else "Lihat password lama", icon = R.drawable.ic_clock) { history = !history }
         }
@@ -138,7 +146,7 @@ fun DetailScreen(id: String) {
 fun EditScreen(start: VaultItem) {
     val ui = ui
     val isNew = ui.session.data.items.none { it.id == start.id }
-    val title = (if (isNew) "Tambah " else "Ubah ") + start.kindLabel().let { if (it.drop(1).any(Char::isUpperCase)) it else it.lowercase() }
+    val title = (if (isNew) "Tambah " else "Ubah ") + start.kindLabel().let { if (it.substringBefore(' ').drop(1).any(Char::isUpperCase)) it else it.replaceFirstChar(Char::lowercase) }
     var leaving by remember { mutableStateOf(false) }
     var changed by remember { mutableStateOf(false) }
     fun leave() { if (changed) leaving = true else ui.back() }
@@ -165,7 +173,7 @@ fun ItemForm(start: VaultItem, action: String, onChanged: (Boolean) -> Unit = {}
     Column(Modifier, Arrangement.spacedBy(16.dp)) {
         Field(
             if (item.type == ItemType.DOCUMENT) "Label" else "Nama", item.name, { change(item.copy(name = it)) },
-            hint = when (item.type) { ItemType.LOGIN -> "Tokopedia"; ItemType.DOCUMENT -> "Milik saya"; ItemType.CARD -> "BCA debit"; ItemType.NOTE -> "Judul" },
+            hint = when (item.type) { ItemType.LOGIN -> "Tokopedia"; ItemType.DOCUMENT -> "Milik saya"; ItemType.CARD -> "BCA debit"; ItemType.NOTE -> "Judul"; ItemType.KEY -> if (item.key == KeyKind.WIFI) "Rumah" else "Laptop kerja" },
             capitals = KeyboardCapitalization.Sentences,
         )
         if (item.type == ItemType.LOGIN) {
@@ -198,11 +206,17 @@ fun ItemForm(start: VaultItem, action: String, onChanged: (Boolean) -> Unit = {}
             }
             Field("PIN", card.pin, { change(item.copy(card = card.copy(pin = it))) }, secret = true)
         }
-        val template = item.document?.fields.orEmpty()
+        val template = item.document?.fields ?: item.key?.fields?.map { it.first }.orEmpty()
+        if (item.key == KeyKind.RECOVERY) T("Untuk kunci dari layanan lain, misalnya BitLocker atau Apple. Kunci pemulihan Brankas sendiri harus disimpan di luar Brankas.", Modifier.padding(horizontal = 6.dp), Type.small, palette.muted)
         item.fields.forEachIndexed { i, field ->
             fun set(next: CustomField?) = change(item.copy(fields = item.fields.toMutableList().apply { if (next == null) removeAt(i) else set(i, next) }))
             if (field.name in template) {
-                Field(field.name, field.value, { set(field.copy(value = it)) }, lines = if (field.name in setOf("Alamat", "Anggota keluarga")) 2 else 1, capitals = KeyboardCapitalization.Words)
+                val lines = if (field.name in LONG) 3 else 1
+                val key = item.type == ItemType.KEY
+                Field(
+                    field.name, field.value, { set(field.copy(value = it)) }, lines = lines, secret = field.hidden, mono = key && lines > 1,
+                    capitals = if (key) KeyboardCapitalization.None else KeyboardCapitalization.Words,
+                )
             } else {
                 Column(Modifier, Arrangement.spacedBy(8.dp)) {
                     Field("Nama kolom", field.name, { set(field.copy(name = it)) }, trailing = { Glyph(R.drawable.ic_trash, "Hapus kolom") { set(null) } })
