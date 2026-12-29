@@ -88,7 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import id.fch.brankas.R
-import id.fch.brankas.hideFromAutofill
+import id.fch.brankas.hideFromOtherApps
 
 /** Settles heavily, like a drawer closing. */
 val Glide = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
@@ -310,7 +310,7 @@ fun Sheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Di
     LaunchedEffect(Unit) { open = true }
     // A dialog is a window of its own and does not inherit this from the activity.
     val view = LocalView.current
-    remember(view) { view.hideFromAutofill() }
+    remember(view) { view.hideFromOtherApps() }
     Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
         AnimatedVisibility(open, enter = fadeIn(tween(300)), exit = fadeOut()) {
             Box(

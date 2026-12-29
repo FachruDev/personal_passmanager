@@ -201,8 +201,12 @@ fun NewPasswordForm(action: String, save: suspend (String) -> String?) {
     var problem by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var idea by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(password) { score = withContext(Dispatchers.Default) { Strength.score(password) } }
-    val good = password.length >= 12 && score >= 3
+    LaunchedEffect(password) {
+        score = withContext(Dispatchers.Default) {
+            // The bar must not call a password strong that the button then refuses.
+            Strength.score(password).let { if (Strength.goodMaster(password)) it else minOf(it, 2) }
+        }
+    }
 
     Column(Modifier, Arrangement.spacedBy(16.dp)) {
         T("Pakai kalimat yang mudah Anda ingat tetapi tidak ditebak orang lain, minimal 12 karakter.", Modifier.padding(horizontal = 6.dp), color = palette.muted)
@@ -211,8 +215,8 @@ fun NewPasswordForm(action: String, save: suspend (String) -> String?) {
         Field("Ketik sekali lagi", repeat, { repeat = it; problem = null }, secret = true, problem = problem)
         PrimaryButton(action, enabled = password.isNotEmpty() && repeat.isNotEmpty(), busy = busy) {
             problem = when {
-                password.length < 12 -> "Minimal 12 karakter."
-                !good -> "Masih mudah ditebak. Tambahkan satu atau dua kata lagi."
+                password.length < Strength.MASTER_LENGTH -> "Minimal ${Strength.MASTER_LENGTH} karakter."
+                !Strength.goodMaster(password) -> "Masih mudah ditebak. Tambahkan satu atau dua kata lagi."
                 password != repeat -> "Kedua password belum sama."
                 else -> null
             }

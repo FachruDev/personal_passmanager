@@ -3,7 +3,11 @@ package id.fch.brankas
 import android.app.Activity
 import android.app.assist.AssistStructure
 import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -30,9 +34,12 @@ import id.fch.brankas.core.CardData
 import id.fch.brankas.core.CustomField
 import id.fch.brankas.core.DocumentKind
 import id.fch.brankas.core.ItemType
+import id.fch.brankas.core.KeyKind
 import id.fch.brankas.core.RecoveryKey
+import id.fch.brankas.core.StoredFile
 import id.fch.brankas.core.VaultCrypto
 import id.fch.brankas.core.VaultItem
+import id.fch.brankas.ui.Pictures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -47,7 +54,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
 class AppFlowTest {
@@ -69,7 +78,8 @@ class AppFlowTest {
         },
     )
     private fun type(label: String, text: String) = field(label).run { performScrollTo(); performTextInput(text) }
-    private fun waitFor(text: String) = rule.waitUntil(20_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitFor(text: String, substring: Boolean = false) =
+        rule.waitUntil(20_000) { rule.onAllNodesWithText(text, substring).fetchSemanticsNodes().isNotEmpty() }
 
     /** Walks through the setup and returns the recovery parts as shown on screen. */
     private fun setUp(shots: Boolean = false): List<String> {
@@ -294,6 +304,130 @@ class AppFlowTest {
         tap("Periksa password")
         waitFor("Dipakai berulang")
         shot("26-periksa")
+    }
+
+    /** Answers the file picker that is open now, as if the person chose a file with this content. */
+    private fun choose(name: String, bytes: ByteArray) {
+        val uri = Uri.parse("content://berkas/$name")
+        rule.waitForIdle()
+        rule.runOnUiThread {
+            val asked = shadowOf(rule.activity).nextStartedActivityForResult
+            shadowOf(rule.activity.contentResolver).registerInputStreamSupplier(uri) { bytes.inputStream() }
+            shadowOf(rule.activity).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(uri))
+        }
+    }
+
+    private fun onDisk() = VaultCrypto.open(File(rule.activity.filesDir, "vault.brankas").readBytes(), password).data
+
+    @Test fun `backup codes and files go into the vault`() {
+        setUp()
+        fill()
+        waitFor("fch2@gmail.com")
+        press("Tambah")
+        shot("50-tambah")
+        tap("Kode cadangan")
+        waitFor("Ambil dari file")
+        tap("Ambil dari file")
+        val download = "Simpan kode ini. Dibuat 2026-12-29\n\n" + (0..9).joinToString("\n") { "a1b2$it-c3d4$it" }
+        choose("github-recovery-codes.txt", download.toByteArray())
+        waitFor("10 kode")
+        rule.onNodeWithText("Simpan").assertIsNotEnabled()
+        tap("Pilih login")
+        waitFor("Kode ini untuk login mana?")
+        rule.onAllNodesWithText("GitHub").onLast().performScrollTo().performClick()
+        rule.waitForIdle()
+        shot("51-kode-cadangan")
+        tap("Simpan")
+        waitFor("Tersimpan. Hapus file aslinya?")
+        val stored = onDisk().items.single { it.name == "GitHub" }
+        assertEquals("a1b20-c3d40", stored.backupCodes.first().code)
+        assertEquals(download, stored.files.single().bytes().decodeToString())
+        shot("52-hapus-asli")
+        rule.onNodeWithText("Biarkan").performClick()
+        waitFor("Sisa 10 dari 10")
+        rule.onNodeWithText("a1b20-c3d40").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Tampilkan kode").performScrollTo().performClick()
+        rule.onNodeWithText("a1b20-c3d40").assertExists()
+        rule.onNodeWithContentDescription("Tandai kode 1 terpakai").performScrollTo().performClick()
+        waitFor("Sisa 9 dari 10")
+        shot("53-detail-kode")
+        // New codes from the service replace the old list, and what was already used stays marked.
+        tap("Ubah kode cadangan")
+        waitFor("Kode, satu per baris")
+        field("Kode, satu per baris").performTextClearance()
+        type("Kode, satu per baris", "a1b20-c3d40\nzz99-yy88")
+        tap("Simpan")
+        waitFor("Sisa 1 dari 2")
+        tap("github-recovery-codes.txt")
+        waitFor("di GitHub", substring = true)
+        rule.onNodeWithText("Dibuat 2026-12-29", substring = true).assertExists()
+        shot("54-file")
+        press("Hapus file")
+        rule.onAllNodesWithText("Hapus").onLast().performClick()
+        rule.waitUntil(20_000) { session.data.active.single { it.name == "GitHub" }.files.isEmpty() }
+    }
+
+    @Test fun `large photos are shrunk and other large files refused`() {
+        setUp()
+        fill()
+        waitFor("fch2@gmail.com")
+        press("Data")
+        waitFor("KTP")
+        rule.onNodeWithText("KTP").performClick()
+        waitFor("Lampirkan file")
+        val random = java.util.Random(1)
+        val photo = Bitmap.createBitmap(IntArray(3000 * 1500) { if (it % 5 == 0) random.nextInt() or (0xFF shl 24) else (0xFF shl 24) or (it % 3000) / 12 * 0x010101 }, 3000, 1500, Bitmap.Config.ARGB_8888)
+        val bytes = ByteArrayOutputStream().also { photo.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        assertTrue("${bytes.size}", bytes.size > StoredFile.MAX_BYTES)
+        tap("Lampirkan file")
+        choose("ktp.png", bytes)
+        waitFor("Tersimpan. Hapus file aslinya?")
+        rule.onNodeWithText("Biarkan").performClick()
+        val file = onDisk().items.single { it.document == DocumentKind.KTP }.files.single()
+        assertEquals("ktp.jpg", file.name)
+        assertEquals(2400, Pictures.decode(file.bytes(), 9999)!!.width)
+        tap("ktp.jpg")
+        rule.waitUntil(20_000) { rule.onAllNodes(SemanticsMatcher("picture") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("ktp.jpg") == true }).fetchSemanticsNodes().isNotEmpty() }
+        shot("55-foto")
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("Lampirkan file")
+        tap("Lampirkan file")
+        choose("besar.zip", ByteArray(StoredFile.MAX_BYTES + 1))
+        waitFor("File ini terlalu besar. Batasnya 2 MB per file.")
+        assertEquals(1, session.data.active.single { it.document == DocumentKind.KTP }.files.size)
+    }
+
+    @Test fun `other keys and the phone check`() {
+        val device = rule.activity
+        Settings.Secure.putString(device.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, "com.pencuri/.Layanan:com.pencuri/.Dua")
+        setUp()
+        press("Tambah")
+        tap("Kunci API")
+        waitFor("Tambah kunci API")
+        type("Nama", "OpenWeather")
+        type("Kunci API", "sk-rahasia-1")
+        shot("56-kunci")
+        tap("Simpan")
+        rule.waitUntil(20_000) { session.data.active.any { it.key == KeyKind.API } }
+        waitFor("Kunci API")
+        rule.onNodeWithText("sk-rahasia-1").assertDoesNotExist()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        press("Data")
+        waitFor("OpenWeather")
+        press("Atur")
+        waitFor("Periksa keamanan HP")
+        tap("Periksa keamanan HP")
+        waitFor("Ada aplikasi yang boleh membaca layar")
+        rule.onNodeWithText("com.pencuri memakai izin", substring = true).assertExists()
+        shot("57-keamanan-hp")
+        assertEquals(13L, DeviceCheck.patchAge("2025-11-05", LocalDate.parse("2026-12-29")))
+        assertNull(DeviceCheck.patchAge("", LocalDate.parse("2026-12-29")))
+    }
+
+    @Test fun `apps with accessibility access cannot look inside`() {
+        fun all(view: View): List<View> = listOf(view) + (view as? ViewGroup)?.let { group -> (0 until group.childCount).flatMap { all(group.getChildAt(it)) } }.orEmpty()
+        rule.waitForIdle()
+        assertTrue(all(rule.activity.window.decorView).all { it.isAccessibilityDataSensitive })
     }
 
     @Test @Config(qualifiers = "w400dp-h860dp-night-xhdpi")

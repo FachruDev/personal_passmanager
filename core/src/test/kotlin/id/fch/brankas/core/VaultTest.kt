@@ -107,6 +107,18 @@ class VaultTest {
         assertEquals(data, VaultCrypto.openWithRecovery(changed, recovery).data)
     }
 
+    @Test fun `files from version 1 point 1 of the app still open`() {
+        val file = VaultTest::class.java.getResourceAsStream("/version-2/sample.brankas")!!.readBytes()
+        val opened = VaultCrypto.open(file, password)
+        assertFalse(opened.outdated)
+        assertEquals(data, opened.data)
+        val item = data.items[0].copy(backupCodes = listOf(BackupCode("a1b2", 5)), files = listOf(StoredFile.of("kode.txt", byteArrayOf(1, -2, 3))))
+        val saved = opened.with(VaultData(listOf(item))).encrypt()
+        assertEquals(listOf(item), VaultCrypto.open(saved, password).data.items)
+        val parts = VaultTest::class.java.getResourceAsStream("/version-2/sample.parts")!!.readBytes().decodeToString().lines()
+        assertEquals(listOf(item), VaultCrypto.openWithRecovery(saved, RecoveryKey.combine(parts[0], parts[2])).data.items)
+    }
+
     @Test fun `opening an old backup reveals nothing that opens newer files`() {
         val first = VaultCrypto.create(password, code, data, fast)
         val next = first.changePassword("password baru yang panjang")
@@ -203,7 +215,8 @@ class VaultTest {
 
     @Test fun `write sample for the recovery script`() {
         System.getenv("BRANKAS_SAMPLE")?.let {
-            File(it).writeBytes(VaultCrypto.create(password, code, data).encrypt())
+            val item = data.items[0].copy(backupCodes = listOf(BackupCode("a1b2-c3d4")), files = listOf(StoredFile.of("../kode.txt", "a1b2-c3d4".toByteArray())))
+            File(it).writeBytes(VaultCrypto.create(password, code, VaultData(listOf(item))).encrypt())
             File("$it.parts").writeText(RecoveryKey.split(code).joinToString("\n"))
         }
     }

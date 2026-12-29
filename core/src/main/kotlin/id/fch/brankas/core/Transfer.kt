@@ -38,14 +38,21 @@ object Transfer {
         return entries.filterIsInstance<JsonObject>().map { entry ->
             val login = entry["login"] as? JsonObject
             val card = entry["card"] as? JsonObject
-            val extra = listOf("identity", "sshKey").mapNotNull { entry[it] as? JsonObject }
-                .flatMap { section -> section.keys.map { CustomField(it, section.text(it), it == "privateKey") } }
+            val identity = entry["identity"] as? JsonObject
+            val ssh = entry["sshKey"] as? JsonObject
+            val extra = identity?.keys.orEmpty().map { CustomField(it, identity.text(it)) } + if (ssh == null) emptyList() else listOf(
+                CustomField("Kunci privat", ssh.text("privateKey"), true),
+                CustomField("Kunci publik", ssh.text("publicKey")),
+                CustomField("Sidik kunci", ssh.text("keyFingerprint")),
+            )
             val item = VaultItem(
                 type = when ((entry["type"] as? JsonPrimitive)?.intOrNull) {
                     1 -> ItemType.LOGIN
                     3 -> ItemType.CARD
+                    5 -> ItemType.KEY
                     else -> ItemType.NOTE
                 },
+                key = if (ssh != null) KeyKind.SSH else null,
                 name = entry.text("name"),
                 notes = entry.text("notes"),
                 favorite = (entry["favorite"] as? JsonPrimitive)?.booleanOrNull ?: false,
@@ -149,13 +156,15 @@ object Transfer {
     private fun VaultItem.toBitwarden(): JsonObject = buildJsonObject {
         put("id", id)
         put("folderId", JsonPrimitive(accountId))
-        put("type", when (type) { ItemType.LOGIN -> 1; ItemType.NOTE, ItemType.DOCUMENT -> 2; ItemType.CARD -> 3 })
+        put("type", when (type) { ItemType.LOGIN -> 1; ItemType.NOTE, ItemType.DOCUMENT, ItemType.KEY -> 2; ItemType.CARD -> 3 })
         put("name", name)
         put("notes", notes)
         put("favorite", favorite)
         put("fields", buildJsonArray {
             val pin = card?.pin.orEmpty()
-            val all = if (pin.isEmpty()) fields else fields + CustomField("PIN", pin, true)
+            // Bitwarden has no place of its own for these. Files cannot be part of its JSON format at all.
+            val codes = backupCodes.map { CustomField(if (it.usedAt == null) "Kode cadangan" else "Kode cadangan, terpakai", it.code, true) }
+            val all = fields + codes + if (pin.isEmpty()) emptyList() else listOf(CustomField("PIN", pin, true))
             all.forEach {
                 add(buildJsonObject {
                     put("name", it.name); put("value", it.value); put("type", if (it.hidden) 1 else 0)
@@ -171,7 +180,7 @@ object Transfer {
                     uris.forEach { add(buildJsonObject { put("match", JsonNull); put("uri", it) }) }
                 }
             }
-            ItemType.NOTE, ItemType.DOCUMENT -> putJsonObject("secureNote") { put("type", 0) }
+            ItemType.NOTE, ItemType.DOCUMENT, ItemType.KEY -> putJsonObject("secureNote") { put("type", 0) }
             ItemType.CARD -> putJsonObject("card") {
                 val value = card ?: CardData()
                 put("cardholderName", value.holder)

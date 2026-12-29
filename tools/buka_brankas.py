@@ -5,11 +5,16 @@ Pakai:  pip install argon2-cffi cryptography
         python3 buka_brankas.py cadangan.brankas > isi.json
         python3 buka_brankas.py --pemulihan cadangan.brankas > isi.json
 
+File lampiran ditulis ke folder "lampiran" di tempat perintah ini dijalankan.
+
 Hasilnya TIDAK terenkripsi. Hapus setelah dipakai.
 """
+import base64
 import getpass
 import hashlib
 import json
+import os
+import re
 import struct
 import sys
 import unicodedata
@@ -84,6 +89,17 @@ def open_vault(blob: bytes, secret: bytes, recovery: bool) -> dict:
     return json.loads(AESGCM(key).decrypt(blob[header:header + 12], blob[header + 12:], blob[:header]))["data"]
 
 
+def save_files(data: dict) -> None:
+    """Moves attached files out of the data and into a folder."""
+    for item in data["items"]:
+        for file in item.get("files", []):
+            # The name comes from inside the backup, so it must not choose the folder.
+            name = file["id"][:8] + "-" + re.sub(r"[^\w.\- ]", "_", file["name"])
+            os.makedirs("lampiran", exist_ok=True)
+            with open(os.path.join("lampiran", re.sub(r"[^\w.\- ]", "_", name)), "wb") as target:
+                target.write(base64.b64decode(file.pop("base64")))
+
+
 if __name__ == "__main__":
     arguments = [a for a in sys.argv[1:] if a != "--pemulihan"]
     by_parts = "--pemulihan" in sys.argv
@@ -95,4 +111,6 @@ if __name__ == "__main__":
         typed = combine(getpass.getpass("Bagian pertama: "), getpass.getpass("Bagian kedua: "))
     else:
         typed = unicodedata.normalize("NFKC", getpass.getpass("Master password: ")).encode()
-    print(json.dumps(open_vault(content, typed, by_parts), ensure_ascii=False, indent=2))
+    opened = open_vault(content, typed, by_parts)
+    save_files(opened)
+    print(json.dumps(opened, ensure_ascii=False, indent=2))

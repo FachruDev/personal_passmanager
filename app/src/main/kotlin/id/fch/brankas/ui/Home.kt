@@ -56,6 +56,7 @@ import id.fch.brankas.core.CardData
 import id.fch.brankas.core.CustomField
 import id.fch.brankas.core.DocumentKind
 import id.fch.brankas.core.ItemType
+import id.fch.brankas.core.KeyKind
 import id.fch.brankas.core.VaultItem
 
 @Composable
@@ -88,6 +89,9 @@ fun MainApp(tab: Tab, onTab: (Tab) -> Unit) {
                 Screen.ChangePassword -> ChangePasswordScreen()
                 Screen.NewRecovery -> NewRecoveryScreen()
                 Screen.MergeBackup -> MergeBackupScreen()
+                Screen.Device -> DeviceScreen()
+                is Screen.Codes -> CodesScreen(screen.id)
+                is Screen.ViewFile -> FileScreen(screen.itemId, screen.fileId)
             }
         }
         ToastHost(ui.toaster)
@@ -180,6 +184,9 @@ private fun AccountsTab(onAdd: () -> Unit) {
             val found = data.active.filter { item -> item.matchesSearch(query, data.accounts.find { it.id == item.accountId }?.label) }
             if (found.isEmpty()) Empty("Tidak ada yang cocok", "Coba kata lain, atau sebagian dari nama situsnya.") else ItemList(found, showOwner = true)
             return@Page
+        }
+        if (ui.session.weakPassword) Box(Modifier.padding(bottom = 18.dp)) {
+            Notice("Master password Anda masih mudah ditebak oleh orang yang berhasil mengambil file backup. Ganti dengan yang lebih panjang.", color = palette.danger, action = "Ganti master password") { ui.open(Screen.ChangePassword) }
         }
         BackupReminder()
         val loose = data.logins(null)
@@ -305,6 +312,11 @@ private fun PersonalTab(onAdd: () -> Unit) {
             documents.forEach { DocumentCard(it) }
             items.filter { it.type == ItemType.CARD }.forEach { DocumentCard(it) }
         }
+        val keys = items.filter { it.type == ItemType.KEY }
+        if (keys.isNotEmpty()) {
+            T("Kunci", Modifier.padding(6.dp, if (keys.size == items.size) 0.dp else 28.dp, 6.dp, 12.dp), Type.title)
+            ItemList(keys)
+        }
         val notes = items.filter { it.type == ItemType.NOTE }
         if (notes.isNotEmpty()) {
             T("Catatan", Modifier.padding(6.dp, 28.dp, 6.dp, 12.dp), Type.title)
@@ -379,6 +391,8 @@ private fun AddSheet(onClose: () -> Unit) {
             Line()
             ActionRow(R.drawable.ic_user_circle_plus, "Akun", "Pemilik kumpulan login, misalnya fch1@gmail.com") { account = true }
             Line()
+            ActionRow(R.drawable.ic_list_checks, "Kode cadangan", "Dari file atau teks yang diberikan sebuah layanan") { onClose(); ui.open(Screen.Codes(null)) }
+            Line()
             ActionRow(R.drawable.ic_credit_card, "Kartu", "Debit atau kredit") { edit(VaultItem(type = ItemType.CARD, card = CardData())) }
             Line()
             ActionRow(R.drawable.ic_note, "Catatan", "Teks rahasia apa saja") { edit(VaultItem(type = ItemType.NOTE)) }
@@ -388,6 +402,14 @@ private fun AddSheet(onClose: () -> Unit) {
             DocumentKind.entries.forEach { kind ->
                 Chip(kind.label(), false) {
                     edit(VaultItem(type = ItemType.DOCUMENT, document = kind, fields = kind.fields.map { CustomField(it, "") }))
+                }
+            }
+        }
+        T("Kunci lain", Modifier.padding(top = 6.dp), Type.strong)
+        FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+            KeyKind.entries.forEach { kind ->
+                Chip(kind.label(), false) {
+                    edit(VaultItem(type = ItemType.KEY, key = kind, fields = kind.fields.map { (name, hidden) -> CustomField(name, "", hidden) }))
                 }
             }
         }

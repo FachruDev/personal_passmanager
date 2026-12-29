@@ -70,6 +70,9 @@ class UnlockedVault internal constructor(
 
     fun with(data: VaultData) = UnlockedVault(header, key, recoveryPublic, oldRecoveryKey, data)
 
+    /** The same vault with its own copy of the keys, so it can still be saved after this one is wiped. */
+    fun detached() = UnlockedVault(header, key.copyOf(), recoveryPublic, oldRecoveryKey?.copyOf(), data)
+
     fun encrypt(): ByteArray {
         val base64 = Base64.getEncoder()
         val payload = if (oldRecoveryKey != null) Payload(data, recoveryKey = base64.encodeToString(oldRecoveryKey))

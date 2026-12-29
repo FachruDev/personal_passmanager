@@ -36,15 +36,20 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** No screenshots, screen recording or preview in recent apps, no other app drawing on top, no other password manager. */
+/** No screenshots, screen recording or preview in recent apps, and no other app drawing on top. */
 fun Activity.protectWindow() {
     window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-    window.decorView.hideFromAutofill()
+    window.decorView.hideFromOtherApps()
     // Extra protection only: a phone that refuses it must still be able to open the vault.
     if (Build.VERSION.SDK_INT >= 31) runCatching { window.setHideOverlayWindows(true) }
 }
 
-/** Otherwise another autofill service, such as Google's, could offer to save the master password in its cloud. */
-fun View.hideFromAutofill() {
+/**
+ * Two kinds of apps may look inside other apps. Autofill services, such as Google's, could offer to
+ * save the master password in their cloud. Accessibility services are how most password stealers
+ * work; from Android 14 only real aids for people with disabilities, like TalkBack, still get in.
+ */
+fun View.hideFromOtherApps() {
     importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+    if (Build.VERSION.SDK_INT >= 34) setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
 }
