@@ -90,6 +90,7 @@ fun MainApp(tab: Tab, onTab: (Tab) -> Unit) {
                 Screen.NewRecovery -> NewRecoveryScreen()
                 Screen.MergeBackup -> MergeBackupScreen()
                 Screen.Device -> DeviceScreen()
+                Screen.Privacy -> PrivacyScreen()
                 is Screen.Codes -> CodesScreen(screen.id)
                 is Screen.ViewFile -> FileScreen(screen.itemId, screen.fileId)
             }
