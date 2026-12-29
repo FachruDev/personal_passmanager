@@ -206,6 +206,12 @@ class AppFlowTest {
         val restored = Session(phone)
         run { restored.adoptBackup(sample("sample.brankas").readBytes(), "kuda-laut naik sepeda 7", null) }
         assertEquals(2, File(phone, "vault.brankas").readBytes()[4].toInt())
+        assertFalse(restored.weakPassword)
+        // The old rule let this one through, so a restored backup can still have it.
+        val weak = File(directory, "lemah").apply { mkdir() }
+        val easy = Session(weak)
+        run { easy.adoptBackup(VaultCrypto.create("Bandung12345!", RecoveryKey.generate()).encrypt(), "Bandung12345!", null) }
+        assertTrue(easy.weakPassword)
         val other = File(directory, "lain").apply { mkdir() }
         val recovered = Session(other)
         run { recovered.adoptBackup(sample("sample.brankas").readBytes(), null, RecoveryKey.combine(parts[2], parts[1])) }
@@ -411,6 +417,15 @@ class AppFlowTest {
         rule.waitUntil(20_000) { session.data.active.any { it.key == KeyKind.API } }
         waitFor("Kunci API")
         rule.onNodeWithText("sk-rahasia-1").assertDoesNotExist()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        press("Tambah")
+        tap("Kunci SSH")
+        waitFor("Tambah kunci SSH")
+        type("Kunci privat", "BARIS-SATU\nBARIS-DUA")
+        assertTrue(field("Kunci privat").fetchSemanticsNode().config[SemanticsProperties.EditableText].text.all { it == '•' })
+        tap("Simpan")
+        rule.waitUntil(20_000) { session.data.active.any { it.key == KeyKind.SSH && it.fields[0].value == "BARIS-SATU\nBARIS-DUA" } }
+        waitFor("Kunci privat")
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         press("Data")
         waitFor("OpenWeather")

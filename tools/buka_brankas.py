@@ -94,9 +94,9 @@ def save_files(data: dict) -> None:
     for item in data["items"]:
         for file in item.get("files", []):
             # The name comes from inside the backup, so it must not choose the folder.
-            name = file["id"][:8] + "-" + re.sub(r"[^\w.\- ]", "_", file["name"])
+            name = re.sub(r"[^\w.\- ]", "_", file["id"][:8] + "-" + file["name"])
             os.makedirs("lampiran", exist_ok=True)
-            with open(os.path.join("lampiran", re.sub(r"[^\w.\- ]", "_", name)), "wb") as target:
+            with open(os.path.join("lampiran", name), "wb") as target:
                 target.write(base64.b64decode(file.pop("base64")))
 
 

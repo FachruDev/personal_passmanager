@@ -214,7 +214,7 @@ fun ItemForm(start: VaultItem, action: String, onChanged: (Boolean) -> Unit = {}
                 val lines = if (field.name in LONG) 3 else 1
                 val key = item.type == ItemType.KEY
                 Field(
-                    field.name, field.value, { set(field.copy(value = it)) }, lines = lines, secret = field.hidden && lines == 1, mono = key && lines > 1,
+                    field.name, field.value, { set(field.copy(value = it)) }, lines = lines, secret = field.hidden, mono = key && lines > 1,
                     capitals = if (key) KeyboardCapitalization.None else KeyboardCapitalization.Words,
                 )
             } else {

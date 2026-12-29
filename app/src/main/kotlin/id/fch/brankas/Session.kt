@@ -88,7 +88,7 @@ class Session(directory: File) {
             }
         } else found
         vault = opened
-        if (password != null) weakPassword = withContext(Dispatchers.Default) { !Strength.goodMaster(password) }
+        if (password != null) judge(password)
         val now = System.currentTimeMillis()
         if (opened.data.purgeTrash(now) != opened.data) update { purgeTrash(now) }
     }
@@ -107,6 +107,11 @@ class Session(directory: File) {
         exists = true
         vault = opened
         needsNewPassword = password == null
+        if (password != null) judge(password)
+    }
+
+    private suspend fun judge(password: String) {
+        weakPassword = withContext(Dispatchers.Default) { !Strength.goodMaster(password) }
     }
 
     private fun openBackup(bytes: ByteArray, password: String?, recovery: ByteArray?): UnlockedVault =
@@ -162,6 +167,7 @@ class Session(directory: File) {
     suspend fun passwordIs(password: String): Boolean {
         val current = vault ?: return false
         val right = critical { withContext(Dispatchers.Default) { current.passwordIs(password) } }
+        if (right) judge(password)
         if (right && vault?.outdated == true) {
             try {
                 replaceVault { it.upgrade(password) }
